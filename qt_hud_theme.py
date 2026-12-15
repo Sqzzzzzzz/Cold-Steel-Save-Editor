@@ -79,8 +79,11 @@ QLabel#saveStateChip[state="dirty"] {color:#FFE6B6;border-color:#BFA46D;backgrou
 QLabel#saveStateChip[state="clean"] {color:#E1CFD2;}
 QWidget#footerRow {border-top:1px solid rgba(191,105,112,90);background:transparent;}
 QToolTip {background:#303745;color:#FFEDF0;border:1px solid #CFBFC1;padding:5px;}
-QMessageBox {background:#282E3B;}
-QMessageBox QPushButton {background:#493A42;border:1px solid #C6B6B8;min-width:75px;padding:7px 14px;}
+QMessageBox,QProgressDialog {background:#282E3B;}
+QMessageBox QPushButton,QProgressDialog QPushButton {background:#493A42;border:1px solid #C6B6B8;min-width:75px;padding:7px 14px;}
+QMessageBox QPushButton:hover,QProgressDialog QPushButton:hover {background:#75383E;}
+QProgressDialog QProgressBar {background:#1B202D;border:1px solid #969EAE;text-align:center;min-height:22px;}
+QProgressDialog QProgressBar::chunk {background:#9F2840;}
 '''
 
 
@@ -92,10 +95,11 @@ QLabel#toastNotice {
   background:#372C32;border:1px solid #C2656E;border-left:3px solid #DD7881;
   color:#FFEDF0;border-radius:4px;padding:9px 13px;font-size:13px;
 }
-QDialog#changesDialog {
+QDialog#changesDialog,QDialog#updateDialog {
   background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #382D33,stop:1 #2B2227);
   border:1px solid #CFBFC1;
 }
+QDialog#updateDialog QPlainTextEdit {background:#1B202D;border:1px solid #78646F;padding:12px;font-size:15px;}
 QLabel#reviewHeading {font-size:21px;font-weight:600;color:#F4FAFF;}
 QLabel#reviewNote {font-size:12px;color:#DFCED0;}
 QLabel#reviewDestination {font-size:13px;color:#E7D5D7;}

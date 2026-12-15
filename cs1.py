@@ -1,6 +1,7 @@
 """Binary inventory records for the Cold Steel I Steam save format."""
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 import os
 from pathlib import Path
@@ -23,6 +24,16 @@ EMPTY_INVENTORY = EMPTY_RECORD * SLOTS
 ORBMENTS_OFFSET = 0x11C0
 ORBMENT_SLOTS = 16
 ORBMENT_SIZE = 18
+
+
+@dataclass(frozen=True)
+class OverwriteResult:
+    backup: Path
+    warning: str | None = None
+
+    @property
+    def displaced_backup(self) -> Path:
+        return self.backup.with_suffix(".displaced.bak")
 
 
 def _read_inventory_block(data: bytes, start: int, end: int) -> dict[int, int]:
@@ -106,7 +117,7 @@ class Save:
         empty = EMPTY_INVENTORY[len(self.items) * RECORD.size:]
         return self.original[:INVENTORY_OFFSET] + records + empty + self.original[INVENTORY_END:]
 
-    def write(self, path: Path, *, original_path: bool) -> Path | None:
+    def write(self, path: Path, *, original_path: bool) -> OverwriteResult | None:
         """Publish a new copy or back up and replace the exact opened snapshot."""
         candidate = self.edited_bytes()
         Save(candidate)
@@ -130,11 +141,12 @@ class Save:
 
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         backup = path.with_name(f"{path.name}.{stamp}.bak")
+        result = OverwriteResult(backup)
         with staged_file(path, candidate) as temporary:
             with staged_file(backup, self.original) as staged_backup:
                 publish_new(staged_backup, backup)
             if os.name == "nt":
-                displaced = backup.with_suffix(".displaced.bak")
+                displaced = result.displaced_backup
                 try:
                     with read_without_writers(path) as stream:
                         if stream.read(SAVE_SIZE + 1) != self.original:
@@ -148,17 +160,22 @@ class Save:
                         except OSError:
                             pass
                     raise
-                with displaced.open("rb") as stream:
-                    matches = stream.read(SAVE_SIZE + 1) == self.original
+                # The slot is already saved. Retain the recovery file if it cannot be verified.
+                try:
+                    with displaced.open("rb") as stream:
+                        matches = stream.read(SAVE_SIZE + 1) == self.original
+                except OSError:
+                    return OverwriteResult(backup, "The additional recovery file could not be verified.")
                 if not matches:
-                    # A concurrent rename is possible despite the write-sharing lock.
-                    # Keep both snapshots for explicit recovery instead of racing a second replacement.
-                    raise ValueError(f"A concurrent save was preserved as: {displaced}")
-                displaced.unlink()
+                    return OverwriteResult(backup, "Another program replaced the slot during saving. Its version was kept.")
+                try:
+                    displaced.unlink(missing_ok=True)
+                except OSError:
+                    return OverwriteResult(backup, "The additional recovery file could not be removed.")
             else:
                 verify_source()
                 os.replace(temporary, path)
-        return backup
+        return result
 
 
 @contextmanager

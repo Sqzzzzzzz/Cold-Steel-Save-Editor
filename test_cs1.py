@@ -102,8 +102,9 @@ class SaveTests(TestCase):
             path.write_bytes(original)
             save = Save.open(path)
             save.set_quantity(0, 5, POTION)
-            backup = save.write(path, original_path=True)
-            self.assertEqual(backup.read_bytes(), original)
+            result = save.write(path, original_path=True)
+            self.assertEqual(result.backup.read_bytes(), original)
+            self.assertIsNone(result.warning)
             self.assertEqual(Save.open(path).items, {0: 5})
             with self.assertRaisesRegex(ValueError, "changed on disk"):
                 save.write(path, original_path=True)
@@ -167,8 +168,9 @@ class SaveTests(TestCase):
                 replace_with_backup(target, temporary, displaced)
 
             with patch("cs1.replace_with_backup", side_effect=competing_write):
-                backup = save.write(path, original_path=True)
-            self.assertEqual(backup.read_bytes(), original)
+                result = save.write(path, original_path=True)
+            self.assertEqual(result.backup.read_bytes(), original)
+            self.assertFalse(result.displaced_backup.exists())
             self.assertEqual(Save.open(path).items, {0: 5})
 
     @skipUnless(os.name == "nt", "Windows replacement semantics")
@@ -188,9 +190,34 @@ class SaveTests(TestCase):
                 replace_with_backup(target, temporary, displaced)
 
             with patch("cs1.replace_with_backup", side_effect=competing_rename):
-                with self.assertRaisesRegex(ValueError, "concurrent save was preserved"):
-                    save.write(path, original_path=True)
-            self.assertCountEqual([backup.read_bytes() for backup in root.glob("*.bak")], [original, concurrent])
+                result = save.write(path, original_path=True)
+            self.assertIn("Another program replaced the slot", result.warning)
+            self.assertEqual(result.backup.read_bytes(), original)
+            self.assertEqual(result.displaced_backup.read_bytes(), concurrent)
+            self.assertEqual(Save.open(path).items, {0: 5})
+
+    @skipUnless(os.name == "nt", "Windows replacement semantics")
+    def test_unreadable_displaced_backup_warns_after_saving(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "save001.dat"
+            original = make_save((0, 2))
+            path.write_bytes(original)
+            save = Save.open(path)
+            save.set_quantity(0, 5, POTION)
+
+            open_path = Path.open
+
+            def open_with_blocked_recovery(file, *args, **kwargs):
+                if file.name.endswith(".displaced.bak"):
+                    raise PermissionError("Recovery file is locked")
+                return open_path(file, *args, **kwargs)
+
+            with patch.object(Path, "open", new=open_with_blocked_recovery):
+                result = save.write(path, original_path=True)
+            self.assertIn("could not be verified", result.warning)
+            self.assertEqual(result.backup.read_bytes(), original)
+            self.assertEqual(result.displaced_backup.read_bytes(), original)
+            self.assertEqual(Save.open(path).items, {0: 5})
 
     @skipUnless(os.name == "nt", "Windows replacement semantics")
     def test_failed_replacement_restores_a_displaced_slot(self):
@@ -248,7 +275,8 @@ class SteamStorageTests(TestCase):
             catalog = dict.fromkeys((0, 1, 8), POTION)
             edited_copy = storage.save_copy(session, root / "edited.dat", catalog)
             self.assertEqual(source.read_bytes(), original)
-            updated, backup = storage.overwrite(session, catalog)
+            updated, result = storage.overwrite(session, catalog)
+            backup = result.backup
             self.assertEqual(updated.quantities, {0: 5, 8: 4})
             self.assertEqual(backup.read_bytes(), original)
             for path in (edited_copy, source):
@@ -266,7 +294,8 @@ class SteamStorageTests(TestCase):
             storage = SteamSaveStorage()
             session = storage.read(target)
             session.quantities = {0: 7, 60000: 8}
-            updated, backup = storage.overwrite(session, {0: POTION})
+            updated, result = storage.overwrite(session, {0: POTION})
+            backup = result.backup
             self.assertFalse(updated.changed)
             self.assertEqual(updated.quantities, {0: 7, 60000: 8})
             self.assertEqual(backup.read_bytes(), original)

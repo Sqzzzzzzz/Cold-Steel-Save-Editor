@@ -27,9 +27,17 @@ A Windows inventory editor for **The Legend of Heroes: Trails of Cold Steel I** 
 - The Steam PC installation of **Trails of Cold Steel I**, with its item table at `data/text/dat_us/t_item.tbl`.
 - A version-8 XSEED PC save (460,992 bytes) for inventory editing. Other games, console saves and other PC editions are outside the verified scope.
 
-[Download the Windows x64 ZIP with a single EXE](https://github.com/Sqzzzzzzz/Cold-Steel-Save-Editor/releases/download/v1.0.2/Cold-Steel-I-Inventory-Editor-v1.0.2-windows-x64-onefile.zip). Extract `Cold_Steel_I_Inventory_Editor.exe` and run it. To verify the archive, compare `Get-FileHash -Algorithm SHA256 <archive.zip>` with the [SHA-256 checksum](https://github.com/Sqzzzzzzz/Cold-Steel-Save-Editor/releases/download/v1.0.2/SHA256SUMS.txt).
+Download the Windows x64 ZIP from the [latest stable release](https://github.com/Sqzzzzzzz/Cold-Steel-Save-Editor/releases/latest). Extract `Cold_Steel_I_Inventory_Editor.exe` into a writable folder and run it. To verify the archive, compare `Get-FileHash -Algorithm SHA256 <archive.zip>` with the [SHA-256 checksum](https://github.com/Sqzzzzzzz/Cold-Steel-Save-Editor/releases/latest/download/SHA256SUMS.txt).
 
 The EXE includes the theme, original game artwork and bilingual item text. The editor reads item IDs and limits from your Steam installation.
+
+### Updates
+
+Starting with v1.1.0, the single-file editor checks GitHub Releases in the background at startup. Review the release notes in your selected language, then choose **Update and restart** to download and verify the release, replace the EXE in its current folder and reopen the editor. Finish pending edits first. You can turn off startup checks or choose **Check for updates** under **Tools → Settings**. Offline startup works normally.
+
+Users of v1.0.2 and earlier need to download the new editor once. Source and folder builds offer the release page for manual updates. If Windows PowerShell is unavailable or the folder is read-only, extract the latest ZIP into a writable folder.
+
+Share the [latest release page](https://github.com/Sqzzzzzzz/Cold-Steel-Save-Editor/releases/latest) in posts. Releases from v1.1.0 also include a [permanent direct ZIP link](https://github.com/Sqzzzzzzz/Cold-Steel-Save-Editor/releases/latest/download/Cold-Steel-I-Inventory-Editor-windows-x64-onefile.zip). Both ZIP names contain the same bytes and use the same SHA-256 checksum.
 
 ## Using the editor
 
@@ -41,7 +49,7 @@ The EXE includes the theme, original game artwork and bilingual item text. The e
 
 ### Backups and recovery
 
-**Save with backup** checks whether the slot has changed since opening, creates `<slot>.<timestamp>.bak` beside the slot and writes the edited inventory. If a competing Windows replacement is detected, the editor reports the additional recovery file ending in `.displaced.bak`.
+**Save with backup** checks whether the slot has changed since opening, creates `<slot>.<timestamp>.bak` beside the slot and writes the edited inventory. After a successful Windows replacement, the editor reports a warning if it detects a competing version or cannot verify or remove the additional `.displaced.bak` recovery file. The warning shows the recovery path.
 
 To restore a backup, open its `.bak` file with **Open manually** and use **Save a copy** to write it as a new `.dat`. To use the restored copy in the game, close the game, keep a separate copy of the target slot, then replace that existing slot file with the restored copy. An exported file does not create a new entry in the game's slot index.
 
@@ -84,13 +92,15 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
 .\.venv\Scripts\python.exe -m unittest discover -v
 .\.venv\Scripts\python.exe build_preview.py --onefile
-.\.venv\Scripts\python.exe package_release.py --onefile --tag v1.0.2
+.\.venv\Scripts\python.exe package_release.py --onefile
 .\.venv\Scripts\python.exe verify_package.py release/onefile --onefile --full-theme
 ```
 
 The single-file build extracts its runtime files to a temporary directory at startup. For a folder-based build, omit `--onefile` from the three commands and verify the ZIP in `release/local`.
 
-Installed-game UI tests run when the standard Steam installation is present. The Windows workflow also tests the GUI with synthetic records and starts the packaged executable with and without a synthetic save.
+Installed-game UI tests use the same Steam library discovery as the editor. GUI tests for background file operations use synthetic data and run without the game. The Windows workflow also starts the packaged executable with and without a synthetic save.
+
+For each release, update `version.py` and the English and Russian sections of [the release notes](docs/release-notes.md). Keep the headings `## What's new`, `## Что нового` and `## Installation` so the editor can display the appropriate text. The Windows workflow uses these notes for the draft GitHub release. Update checks use the latest published stable release.
 
 ## License and credits
 

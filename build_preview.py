@@ -64,6 +64,8 @@ def main() -> None:
         "--workpath", str(work), "--distpath", str(dist),
     ]
     if args.onefile:
+        if not args.without_assets:
+            arguments += ["--add-data", f"{ROOT / 'install_update.ps1'};."]
         notices = [ROOT / "LICENSE", Path(sys.base_prefix) / "LICENSE.txt",
                    *sorted((ROOT / "third_party").glob("*.txt")), ROOT / "third_party/README.md"]
         for notice in notices:

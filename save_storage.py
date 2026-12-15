@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import re
 
-from cs1 import SLOTS, Save
+from cs1 import SLOTS, OverwriteResult, Save
 from item_catalog import CatalogItem
 
 
@@ -94,12 +94,12 @@ class SteamSaveStorage:
 
     def overwrite(
         self, session: SteamInventorySession, catalog: Mapping[int, CatalogItem]
-    ) -> tuple[SteamInventorySession, Path | None]:
+    ) -> tuple[SteamInventorySession, OverwriteResult | None]:
         if session.source.suffix.lower() != ".dat":
             raise ValueError("Save a new .dat copy when a backup is open.")
         save = self._prepare(session, catalog)
-        backup = save.write(session.source, original_path=True)
-        return SteamInventorySession(session.source, Save(save.edited_bytes())), backup
+        result = save.write(session.source, original_path=True)
+        return SteamInventorySession(session.source, Save(save.edited_bytes())), result
 
     @staticmethod
     def _prepare(session: SteamInventorySession, catalog: Mapping[int, CatalogItem]) -> Save:

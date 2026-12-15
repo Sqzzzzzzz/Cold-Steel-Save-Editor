@@ -18,6 +18,10 @@ RU = {
     "Choose a .dat file for the save copy.": "Выберите файл с расширением .dat для копии.",
     "Use Save with backup to replace the opened slot.": "Для перезаписи открытого слота используйте запись с резервной копией.",
     "Save a new .dat copy when a backup is open.": "Для открытой резервной копии сохраните отдельный файл .dat.",
+    "The additional recovery file could not be verified.": "Не удалось проверить дополнительный файл восстановления.",
+    "Another program replaced the slot during saving. Its version was kept.":
+        "Другая программа заменила слот во время записи. Её версия сохранена.",
+    "The additional recovery file could not be removed.": "Не удалось удалить дополнительный файл восстановления.",
     "This Master Quartz is already equipped.": "Этот мастер-кварц уже экипирован.",
     "The inventory has no free slots.": "В инвентаре нет свободных слотов.",
     "Game directory not found": "Папка игры не найдена.",
@@ -42,8 +46,6 @@ def error_text(error, language: str) -> str:
     limit = re.fullmatch(r"Quantity must be between 0 and (\d+)\.", message)
     if limit:
         return f"Количество должно быть от 0 до {limit[1]}."
-    if message.startswith("A concurrent save was preserved as: "):
-        return "Другая программа заменила файл во время записи. Её версия сохранена здесь: " + message.partition(": ")[2]
     if isinstance(error, FileExistsError):
         return "Файл уже существует. Выберите другое имя."
     duplicate = re.fullmatch(r"Duplicate (inventory ID|item ID) ([\dA-F]+) in the (save|t_item\.tbl)\.", message)

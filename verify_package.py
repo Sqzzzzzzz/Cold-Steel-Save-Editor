@@ -4,15 +4,65 @@ import argparse
 from hashlib import file_digest
 import os
 from pathlib import Path
+import shutil
 from struct import pack, unpack_from
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from build_preview import ART, NAME, ROOT
+from github_updates import Asset, Release
 from package_release import README_SCREENSHOTS, archive_name, read_embedded_archive
 from qt_backend import ITEM_TABLE
 from test_cs1 import make_save
+from version import VERSION
+import windows_update
+
+
+def verify_installer(exe: Path):
+    """Run the Windows handoff on disposable files, with and without a startup acknowledgement."""
+    release = Release(VERSION, Asset("local.zip", 0), Asset("SHA256SUMS.txt", 0))
+    with exe.open("rb") as stream:
+        digest = file_digest(stream, "sha256").hexdigest()
+
+    def stage_local_archive(release, destination, progress, cancelled):
+        shutil.copyfile(exe, destination)
+        return digest
+
+    script = windows_update.HELPER.read_text(encoding="utf-8")
+    for argument, expected_code in (("--version", 1), ("--smoke-test-clean", 0)):
+        with TemporaryDirectory(prefix="CS1 test [обновление] ") as directory:
+            root = Path(directory)
+            target = root / exe.name
+            previous = b"previous build"
+            target.write_bytes(previous)
+            # Only change the launched program's arguments and suppress the expected error dialog.
+            helper = root / "test.ps1"
+            test_script = script.replace("$next = [Diagnostics.Process]::Start($start)",
+                                         f"$start.Arguments = '{argument}'\n$next = [Diagnostics.Process]::Start($start)")
+            test_script = test_script.replace("[void][Windows.Forms.MessageBox]::Show($message, 'Cold Steel I Inventory Editor')",
+                                              "[Console]::Error.WriteLine($message)")
+            helper.write_text(test_script + "\nif ($next) { $next.WaitForExit() }\n", encoding="utf-8")
+            with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as parent:
+                try:
+                    with (patch.object(sys, "executable", str(target)), patch.object(os, "getpid", return_value=parent.pid),
+                          patch.dict(os.environ, {"PSModulePath": str(root)}),
+                          patch.object(windows_update, "HELPER", helper),
+                          patch.object(windows_update, "can_install", return_value=True),
+                          patch.object(windows_update, "download_update", side_effect=stage_local_archive)):
+                        pending = windows_update.prepare_update(release, "en", None, lambda: False)
+                    pending.commit()
+                finally:
+                    parent.communicate(b"exit\n", timeout=10)
+            code = pending.process.wait(timeout=90)
+            if code != expected_code or pending.stage.exists():
+                raise ValueError(f"Unexpected installer result for {argument}: {code}")
+            if code == 1 and target.read_bytes() != previous:
+                raise ValueError("The installer did not restore the previous build.")
+            if code == 0 and target.read_bytes() != exe.read_bytes():
+                raise ValueError("The installer did not install the verified build.")
 
 
 def verify(directory: Path, *, full_theme: bool, save: Path | None, onefile: bool = False) -> None:
@@ -65,6 +115,8 @@ def verify(directory: Path, *, full_theme: bool, save: Path | None, onefile: boo
         if read_resource("PySide6/translations/qtbase_ru.qm") is None:
             raise FileNotFoundError("The Qt Russian translation is missing.")
         if full_theme:
+            if onefile and read_resource("install_update.ps1") != windows_update.HELPER.read_bytes():
+                raise ValueError("Missing or incorrect update helper.")
             for name in ART:
                 if read_resource(f"assets/{name}") != (ROOT / "assets" / name).read_bytes():
                     raise ValueError(f"Bundled asset missing or differs from the release source: {name}")
@@ -94,6 +146,8 @@ def verify(directory: Path, *, full_theme: bool, save: Path | None, onefile: boo
             subprocess.run([str(exe), "--smoke-test", *args], cwd=bundle, env=environment, timeout=25, check=True)
             if copy.read_bytes() != snapshot or (save is not None and save.read_bytes() != snapshot):
                 raise ValueError("A smoke test changed the save or its copy.")
+            if onefile:
+                verify_installer(exe)
     print(f"Verified archive, checksum and startup: {archive.name}")
 
 

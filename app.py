@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 from qt_backend import EditorCore
 from qt_window import APP_NAME, VERSION, MainWindow
 from save_storage import SteamSaveStorage
+from windows_update import confirm_startup
 
 
 def main() -> int:
@@ -50,6 +51,9 @@ def main() -> int:
             min(window.height(), max(window.minimumHeight(), available.height())),
         )
     window.show()
+    QTimer.singleShot(0, confirm_startup)
+    if temporary is None:
+        window.updates.check_at_startup()
     if args.smoke_test_clean:
         window.initial_load_timer.stop()
         window.scan_game(Path(temporary.name) / "missing-install", silent=True)

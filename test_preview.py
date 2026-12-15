@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QStyle, QS
 from item_catalog import CatalogItem, NOTEBOOK_IDS
 from game_art import BLADE_CARD_TILE, RELIEF_CARD_TILE, YELLOW_ORB_TILE
 from edit_changes import EditChanges
-from qt_backend import EditorCore, ITEM_TABLE, ITEM_TEXT, STEAM_GAME, ScanResult, find_game_install, read_item_text, scan_game_tables, uses_language, write_csv
+from qt_backend import EditorCore, ITEM_TABLE, ITEM_TEXT, ScanResult, find_game_install, read_item_text, scan_game_tables, uses_language, write_csv
 from qt_changes_dialog import ChangesDialog
 from qt_window import MainWindow
 from save_storage import SteamSaveStorage
@@ -238,31 +238,46 @@ class CleanWindowTests(TestCase):
                 app.processEvents()
 
 
-@skipUnless((STEAM_GAME / ITEM_TABLE).is_file(), "Cold Steel I Steam item table unavailable")
-class NativeWindowTests(TestCase):
+class WindowTestCase(TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setStyle("Fusion")
-        cls.scan = scan_game_tables(STEAM_GAME)
 
     def setUp(self):
         self.directory = TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         profile = QSettings(str(Path(self.directory.name) / "settings.ini"), QSettings.Format.IniFormat)
         self.core = EditorCore(profile=profile)
-        self.core.apply_scan_result(self.scan)
+
+    def show_window(self, scan: ScanResult):
+        self.core.apply_scan_result(scan)
         self.window = MainWindow(self.core)
+        self.addCleanup(self.close_window)
         self.window.initial_load_timer.stop()
         self.window.show()
         self.app.processEvents()
-        self.addCleanup(self.close_window)
 
     def close_window(self):
         self.core.reset()
         self.window._quantity_user_edited = False
         self.window.close()
         self.app.processEvents()
+
+
+INSTALLED_GAME = find_game_install()
+
+
+@skipUnless(INSTALLED_GAME, "Cold Steel I Steam item table unavailable")
+class NativeWindowTests(WindowTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.scan = scan_game_tables(INSTALLED_GAME)
+
+    def setUp(self):
+        super().setUp()
+        self.show_window(self.scan)
 
     def test_tabs_search_sort_multiselection_and_language(self):
         window = self.window
@@ -627,6 +642,14 @@ class NativeWindowTests(TestCase):
         self.assertEqual(self.core.quantity(0), 42)
         self.assertEqual(list(Path(self.directory.name).glob("*.dat")), [])
 
+
+class FileJobWindowTests(WindowTestCase):
+    def setUp(self):
+        super().setUp()
+        potion = CatalogItem("Sample Potion", "Restores health", "items", 99, 0x81, 0)
+        self.scan = ScanResult(Path(self.directory.name), (), dict.fromkeys((0, 1, 4), potion))
+        self.show_window(self.scan)
+
     def test_overwrite_keeps_gui_responsive_and_preserves_pending_quantity(self):
         entered = Event()
         release = Event()
@@ -672,6 +695,44 @@ class NativeWindowTests(TestCase):
         self.assertEqual(window.qty.value(), 12)
         self.assertTrue(window.has_pending_quantity())
         self.assertTrue(window.apply_btn.isEnabled())
+
+    @skipUnless(os.name == "nt", "Windows replacement semantics")
+    def test_overwrite_reports_cleanup_warning_and_refreshes_the_save(self):
+        window = self.window
+        self.core.storage = SteamSaveStorage()
+        target = Path(self.directory.name) / "save001.dat"
+        original = make_save((0, 4))
+        target.write_bytes(original)
+        self.assertTrue(window.open_save(target))
+        self.wait_for_file_job()
+        self.core.change({0: 6})
+        window.update_tables()
+
+        unlink = Path.unlink
+
+        def lock_displaced_file(path, *args, **kwargs):
+            if path.name.endswith(".displaced.bak"):
+                raise PermissionError(f"This file is locked: {path}")
+            return unlink(path, *args, **kwargs)
+
+        with (
+            patch.object(Path, "unlink", new=lock_displaced_file),
+            patch.object(window, "show_changes", return_value=True),
+            patch.object(QMessageBox, "warning") as warning,
+        ):
+            window.btn_overwrite.click()
+            self.wait_for_file_job()
+
+        recovery, = target.parent.glob("*.displaced.bak")
+        warning.assert_called_once()
+        self.assertEqual(warning.call_args.args[1], "Сохранено с предупреждением")
+        self.assertIn(str(recovery), warning.call_args.args[2])
+        self.assertEqual(self.core.storage.read(target).quantities, {0: 6})
+        self.assertEqual(self.core.save.original_bytes, target.read_bytes())
+        self.assertEqual(self.core.save.quantities, {0: 6})
+        self.assertEqual(self.core.last_backup.read_bytes(), original)
+        self.assertFalse(self.core.save.changed)
+        self.assertFalse(window.btn_overwrite.isEnabled())
 
     def test_closing_during_compare_does_not_open_a_result_dialog(self):
         window = self.window

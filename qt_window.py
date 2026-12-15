@@ -29,6 +29,7 @@ from edit_changes import EditChanges
 from qt_inventory_model import InventoryModel, ItemRow
 from qt_first_launch import FirstLaunchPage
 from qt_errors import error_text
+from qt_updates import UpdateController
 from save_storage import SteamSaveStorage
 from item_catalog import NOTEBOOK_IDS, STAT_NAMES
 from version import VERSION
@@ -167,6 +168,7 @@ class MainWindow(QMainWindow):
         self.inv_favorites_only=False
         self._quantity_user_edited=False
         self.language=self.core.language
+        self.updates = UpdateController(self)
         self._qt_translation=QTranslator(self)
         self._apply_qt_language()
         self._qt_setup()
@@ -504,7 +506,8 @@ class MainWindow(QMainWindow):
                                    ('Отчёт: отсутствующие иконки',self.icon_report),
                                    ('Экспорт инвентаря в CSV',self.export_csv)]),
           ('Настройки',[('Отменить изменение',self.undo),('Сбросить изменения',self.reset),
-                        ('Избранное: выбранный предмет',self.favorite)])
+                        ('Избранное: выбранный предмет',self.favorite),
+                        ('Проверить обновления',self.updates.check)])
         ]
         self.tools_title=glass_label('ИНСТРУМЕНТЫ И ДИАГНОСТИКА','section',14)
         grid.addWidget(self.tools_title,0,0,1,2)
@@ -518,6 +521,8 @@ class MainWindow(QMainWindow):
                 b.setMinimumHeight(40);b.setMaximumHeight(42)
                 pl.addWidget(b)
                 self.tool_btns[title]=b
+            if name == 'Настройки':
+                self.updates.add_controls(pl, self.tool_btns['Проверить обновления'])
             pl.addStretch();grid.addWidget(pane,1+i//2,i%2)
             self.tool_groups.append((lbl,items))
         self.scan_state=glass_label('Сканирование ещё не выполнялось','muted',11)
@@ -745,6 +750,7 @@ class MainWindow(QMainWindow):
              label.setText(t(ru,en))
         for ru,btn in self.tool_btns.items():
             btn.setText(t(ru, TOOL_EN.get(ru,ru)))
+        self.updates.retranslate()
         self._refresh_section_headers()
         if getattr(self,'_notice_text',None):self.notice.setText(self.msg(*self._notice_text))
         self.resizeEvent_as_layout()
@@ -1475,13 +1481,19 @@ class MainWindow(QMainWindow):
         self._run_file(write,self._overwrite_finished)
 
     def _overwrite_finished(self,result):
-        session,backup=result
+        session,outcome=result
+        backup=outcome.backup if outcome else None
         self.core.use_overwritten_save(session,backup)
         self.update_tables()
         self._refresh_selected_item()
         if backup:
             self.show_toast(f'Сохранено. Резервная копия: {backup.name}', f'Saved. Backup: {backup.name}')
             self.notice.setToolTip(str(backup))
+        if outcome and outcome.warning:
+            QMessageBox.warning(
+                self, self.msg('Сохранено с предупреждением', 'Saved with a warning'),
+                f'{error_text(outcome.warning, self.language)}\n{outcome.displaced_backup}',
+            )
 
     def compare_dialog(self):
         if self._file_job is not None or self.core.save is None:
@@ -1747,12 +1759,17 @@ class MainWindow(QMainWindow):
         else:super().keyPressEvent(event)
 
     def closeEvent(self,event):
+        if self.updates.downloading:
+            self.updates.cancel_download(close=True)
+            event.ignore()
+            return
         if self._file_job is not None or self.scan_thread is not None:
             self._close_after_work=True
             event.ignore()
             return
         self._close_after_work=False
         if not self.confirm_dirty():event.ignore();return
+        self.updates.shutdown()
         self.initial_load_timer.stop()
         self._file_pool.shutdown(wait=False)
         QApplication.instance().removeTranslator(self._qt_translation)
@@ -1770,6 +1787,7 @@ TOOL_EN={
  'Отчёт: отсутствующие иконки':'Report: missing icons',
  'Экспорт инвентаря в CSV':'Export inventory to CSV',
  'Отменить изменение':'Undo edit','Сбросить изменения':'Reset edits',
+ 'Проверить обновления':'Check for updates',
  'Избранное: выбранный предмет':'Favorite selected item'}
 
 GROUP_EN={'quartz':'Quartz','equipment':'Equipment','consumables':'Consumables',

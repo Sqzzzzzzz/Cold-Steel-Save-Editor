@@ -64,6 +64,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $assets = @(Get-ChildItem -LiteralPath release/onefile -File | Select-Object -ExpandProperty FullName)
-          if ($assets.Count -ne 2) { throw 'Expected one archive and its SHA256SUMS.txt.' }
+          $name = "Cold-Steel-I-Inventory-Editor-$env:GITHUB_REF_NAME-windows-x64-onefile.zip"
+          $archive = "release/onefile/$name"
+          $manifest = "release/onefile/SHA256SUMS.txt"
+          # Keep /releases/latest/download/ links valid across versions.
+          $stable = "release/onefile/Cold-Steel-I-Inventory-Editor-windows-x64-onefile.zip"
+          Copy-Item -LiteralPath $archive -Destination $stable -ErrorAction Stop
+          $digest = (Get-FileHash -LiteralPath $stable -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content -LiteralPath $manifest -Raw).Trim() -cne "$digest  $name") {
+            throw 'Stable download does not match the verified release manifest.'
+          }
+          $assets = @($archive, $stable, $manifest)
           gh release create "$env:GITHUB_REF_NAME" @assets --draft --verify-tag --title "Cold Steel I Inventory Editor $env:GITHUB_REF_NAME" --notes-file docs/release-notes.md

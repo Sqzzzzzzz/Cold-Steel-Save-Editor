@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+- Check for stable GitHub releases at startup and from Tools. The single-file Windows build can download, verify and install an update after confirmation.
+- Provide a permanent ZIP download link for future releases.
+- Report backup cleanup issues separately after a successful slot replacement and refresh the open inventory.
+- Discover additional Steam libraries in installed-game tests and run background file tests independently.
+
 ## 1.0.2
 
 - Fix opening New Game Plus saves with a populated second inventory block. Edits preserve the second block byte for byte.
