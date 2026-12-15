@@ -650,6 +650,11 @@ class FileJobWindowTests(WindowTestCase):
         self.scan = ScanResult(Path(self.directory.name), (), dict.fromkeys((0, 1, 4), potion))
         self.show_window(self.scan)
 
+    def noncanonical_slot(self):
+        # Exercise path expansion even when Windows TEMP has no short (8.3) alias.
+        root = Path(self.directory.name)
+        return root / ".." / root.name / "save001.dat"
+
     def test_overwrite_keeps_gui_responsive_and_preserves_pending_quantity(self):
         entered = Event()
         release = Event()
@@ -663,12 +668,12 @@ class FileJobWindowTests(WindowTestCase):
 
         window = self.window
         self.core.storage = GatedStorage()
-        target = Path(self.directory.name) / "save001.dat"
+        target = self.noncanonical_slot()
         original = make_save((0, 4), (1, 2))
         target.write_bytes(original)
         self.assertTrue(window.open_save(target))
         self.wait_for_file_job()
-        self.assertEqual(self.core.source, target)
+        self.assertEqual(self.core.source, target.resolve())
         window.tabcat.click()
         window.cat_table.selectRow(0)
         self.core.change({0: 6, 1: 0, 4: 1})
@@ -700,7 +705,7 @@ class FileJobWindowTests(WindowTestCase):
     def test_overwrite_reports_cleanup_warning_and_refreshes_the_save(self):
         window = self.window
         self.core.storage = SteamSaveStorage()
-        target = Path(self.directory.name) / "save001.dat"
+        target = self.noncanonical_slot()
         original = make_save((0, 4))
         target.write_bytes(original)
         self.assertTrue(window.open_save(target))
@@ -726,7 +731,7 @@ class FileJobWindowTests(WindowTestCase):
         recovery, = target.parent.glob("*.displaced.bak")
         warning.assert_called_once()
         self.assertEqual(warning.call_args.args[1], "Сохранено с предупреждением")
-        self.assertIn(str(recovery), warning.call_args.args[2])
+        self.assertIn(str(recovery.resolve()), warning.call_args.args[2])
         self.assertEqual(self.core.storage.read(target).quantities, {0: 6})
         self.assertEqual(self.core.save.original_bytes, target.read_bytes())
         self.assertEqual(self.core.save.quantities, {0: 6})

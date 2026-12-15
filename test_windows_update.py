@@ -14,7 +14,8 @@ from github_updates import Asset, Release
 class WindowsUpdateTests(TestCase):
     def test_helper_gets_a_clean_module_path_and_can_cancel_a_locked_download(self):
         root = Path(self.enterContext(TemporaryDirectory()))
-        target = root / "editor.exe"
+        # Exercise path expansion even when Windows TEMP has no short (8.3) alias.
+        target = root / ".." / root.name / "editor.exe"
         target.write_bytes(b"old")
         release = Release("1.2.0", Asset("archive", 1), Asset("manifest", 1))
 
@@ -26,7 +27,7 @@ class WindowsUpdateTests(TestCase):
             env = options["env"]
             self.assertNotIn("PSMODULEPATH", {key.upper() for key in env})
             self.assertEqual(env["PYINSTALLER_RESET_ENVIRONMENT"], "1")
-            self.assertEqual(env["CS1_TARGET"], str(target))
+            self.assertEqual(env["CS1_TARGET"], str(target.resolve()))
             (Path(env["CS1_STAGE"]) / "ready").touch()
             return process
 
