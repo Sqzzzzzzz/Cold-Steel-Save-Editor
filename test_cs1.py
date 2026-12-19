@@ -12,6 +12,7 @@ from cs1 import (
 )
 from save_storage import SteamSaveStorage
 from item_catalog import read_dlc_packs, read_fishing_notebook
+from qt_errors import error_text
 
 
 POTION = CatalogItem("Tear Balm", "Restores 800 HP", "items", 99, 0x81, 0)
@@ -153,6 +154,78 @@ class SaveTests(TestCase):
             backup, = path.parent.glob("*.bak")
             self.assertEqual(backup.read_bytes(), original)
 
+    def test_overwrite_aborts_if_published_backup_is_missing_or_damaged(self):
+        for remove in (False, True):
+            with self.subTest(remove=remove), TemporaryDirectory() as directory:
+                root = Path(directory)
+                path = root / "save001.dat"
+                original = make_save((0, 2))
+                path.write_bytes(original)
+                save = Save(original)
+                save.set_quantity(0, 5, POTION)
+
+                def damage_backup(staged, backup, remove=remove):
+                    publish_new(staged, backup)
+                    if remove:
+                        backup.unlink()
+                    else:
+                        backup.write_bytes(b"")
+
+                with (patch("cs1.publish_new", side_effect=damage_backup),
+                      self.assertRaisesRegex(OSError, "verify the backup") as exc):
+                    save.write(path, original_path=True)
+                self.assertEqual(path.read_bytes(), original)
+                self.assertIn("резервную копию", error_text(exc.exception, "ru"))
+                self.assertFalse(list(root.glob("*.displaced.bak")))
+
+    def test_overwrite_rechecks_staging_after_backup_publication(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        path = root / "save001.dat"
+        original = make_save((0, 2))
+        path.write_bytes(original)
+        save = Save(original)
+        save.set_quantity(0, 5, POTION)
+
+        def damage_staging(staged, backup):
+            publish_new(staged, backup)
+            temporary, = (p for p in root.glob(".save001.dat.*") if p != staged)
+            temporary.write_bytes(b"changed")
+
+        with (patch("cs1.publish_new", side_effect=damage_staging),
+              self.assertRaisesRegex(OSError, "Temporary file verification failed")):
+            save.write(path, original_path=True)
+        self.assertEqual(path.read_bytes(), original)
+        backup, = root.glob("*.bak")
+        self.assertEqual(backup.read_bytes(), original)
+
+    @skipUnless(os.name == "nt", "Windows replacement semantics")
+    def test_verified_backup_is_protected_until_recovery_cleanup(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        path = root / "save001.dat"
+        original = make_save((0, 2))
+        path.write_bytes(original)
+        save = Save(original)
+        save.set_quantity(0, 5, POTION)
+        unlink = Path.unlink
+        checked = []
+
+        def check_lock(file, *args, **kwargs):
+            if file.name.endswith(".displaced.bak"):
+                backup, = (p for p in root.glob("*.bak") if p != file)
+                with self.assertRaises(PermissionError):
+                    backup.write_bytes(b"")
+                with self.assertRaises(PermissionError):
+                    unlink(backup)
+                checked.append(backup)
+            return unlink(file, *args, **kwargs)
+
+        with patch.object(Path, "unlink", new=check_lock):
+            result = save.write(path, original_path=True)
+        self.assertEqual(checked, [result.backup])
+        self.assertEqual(result.backup.read_bytes(), original)
+        self.assertEqual(path.read_bytes(), save.edited_bytes())
+        result.backup.unlink()  # The handle must be released after saving.
+
     @skipUnless(os.name == "nt", "Windows replacement semantics")
     def test_in_place_writer_is_blocked_during_replacement(self):
         with TemporaryDirectory() as directory:
@@ -238,8 +311,121 @@ class SaveTests(TestCase):
             self.assertEqual(path.read_bytes(), original)
             self.assertTrue(all(backup.read_bytes() == original for backup in path.parent.glob("*.bak")))
 
+    @skipUnless(os.name == "nt", "Windows replacement semantics")
+    def test_existing_recovery_file_is_never_reused(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        path = root / "save001.dat"
+        original = make_save((0, 2))
+        path.write_bytes(original)
+        recovery = root / "save001.dat.20261201-115900-123456.displaced.bak"
+        recovery.write_bytes(b"previous recovery")
+        save = Save(original)
+        save.set_quantity(0, 5, POTION)
+        with patch("cs1.datetime") as clock:
+            clock.now.return_value.strftime.return_value = "20261201-115900-123456"
+            with self.assertRaises(FileExistsError) as exc:
+                save.write(path, original_path=True)
+        self.assertIn(str(recovery), error_text(exc.exception, "ru"))
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(recovery.read_bytes(), b"previous recovery")
+        self.assertEqual(set(root.iterdir()), {path, recovery})
+
+    @skipUnless(os.name == "nt", "Windows replacement semantics")
+    def test_failed_rollback_reports_both_backups_and_keeps_a_new_slot(self):
+        for competing in (False, True):
+            with self.subTest(competing=competing), TemporaryDirectory() as directory:
+                root = Path(directory)
+                path = root / "save001.dat"
+                original, newer = make_save((0, 2)), make_save((0, 9))
+                path.write_bytes(original)
+                save = Save(original)
+                save.set_quantity(0, 5, POTION)
+
+                def fail_replace(target, temporary, displaced, competing=competing, newer=newer):
+                    os.rename(target, displaced)
+                    if competing:
+                        target.write_bytes(newer)
+                    raise OSError("replacement failed")
+
+                def fail_restore(staged, destination, path=path, competing=competing):
+                    if destination == path and not competing:
+                        raise PermissionError("locked")
+                    publish_new(staged, destination)
+
+                with (patch("cs1.replace_with_backup", side_effect=fail_replace),
+                      patch("cs1.publish_new", side_effect=fail_restore),
+                      self.assertRaises(OSError) as exc):
+                    save.write(path, original_path=True)
+                self.assertEqual(path.read_bytes() if path.exists() else None, newer if competing else None)
+                backups = list(root.glob("*.bak"))
+                self.assertEqual(len(backups), 2)
+                for backup in backups:
+                    self.assertEqual(backup.read_bytes(), original)
+                    for lang in ("ru", "en"):
+                        self.assertIn(str(backup), error_text(exc.exception, lang))
+                self.assertIn("восстановить", error_text(exc.exception, "ru"))
+
+    @skipUnless(os.name == "nt", "Windows replacement semantics")
+    def test_reused_staging_filename_is_not_deleted(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        path = root / "save001.dat"
+        original = make_save((0, 2))
+        path.write_bytes(original)
+        save = Save(original)
+        save.set_quantity(0, 5, POTION)
+        reused = []
+
+        def reuse(target, temporary, displaced):
+            replace_with_backup(target, temporary, displaced)
+            temporary.write_bytes(b"new owner")
+            reused.append(temporary)
+
+        with patch("cs1.replace_with_backup", side_effect=reuse):
+            save.write(path, original_path=True)
+        self.assertEqual(reused[0].read_bytes(), b"new owner")
+        self.assertEqual(path.read_bytes(), save.edited_bytes())
+
+    def test_incomplete_staging_aborts_before_modifying_the_slot(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        path = root / "save001.dat"
+        original = make_save((0, 2))
+        path.write_bytes(original)
+        save = Save(original)
+        save.set_quantity(0, 5, POTION)
+        with (patch("cs1.os.fsync", side_effect=lambda fd: os.ftruncate(fd, 16)),
+              self.assertRaisesRegex(OSError, "Temporary file verification failed")):
+            save.write(path, original_path=True)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(list(root.iterdir()), [path])
+
 
 class SteamStorageTests(TestCase):
+    @skipUnless(os.name == "nt", "Windows replacement semantics")
+    def test_post_replacement_change_is_reported_with_backup_and_edits_intact(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        path = root / "save001.dat"
+        original, newer = make_save((0, 2)), make_save((0, 9))
+        path.write_bytes(original)
+        storage = SteamSaveStorage()
+        session = storage.read(path)
+        session.quantities = {0: 5}
+
+        def replace_then_write(target, temporary, displaced):
+            replace_with_backup(target, temporary, displaced)
+            target.write_bytes(newer)
+
+        with (patch("cs1.replace_with_backup", side_effect=replace_then_write),
+              self.assertRaises(OSError) as exc):
+            storage.overwrite(session, {0: POTION})
+        backup, = root.glob("*.bak")
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertEqual(path.read_bytes(), newer)
+        self.assertTrue(session.changed)
+        self.assertEqual(session.quantities, {0: 5})
+        for lang in ("ru", "en"):
+            self.assertIn(str(backup), error_text(exc.exception, lang))
+        self.assertIn("проверить", error_text(exc.exception, "ru"))
+
     def test_latest_skips_incompatible_slots_and_sidecars(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

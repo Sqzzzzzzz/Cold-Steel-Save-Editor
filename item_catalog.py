@@ -81,7 +81,7 @@ def read_catalog(path: Path) -> dict[int, CatalogItem]:
         stats = unpack_from("<10H", data, metadata + 15)
         limit = data[metadata + 39]
         listed = bool(name) and not name.startswith("◆") and "(Dev Use)" not in name and item_id != EMPTY_ID
-        editable = (listed and icon_type != 0x80 and item_id not in NOTEBOOK_IDS
+        editable = (listed and icon_type != 0x80 and item_id not in SEPITH_IDS and item_id not in NOTEBOOK_IDS
                     and item_id not in UNOBTAINABLE_IDS and 1 <= limit <= 99)
         result[item_id] = CatalogItem(
             name, description, item_category(item_id, icon_type), limit, icon_type, element, editable, stats, listed,

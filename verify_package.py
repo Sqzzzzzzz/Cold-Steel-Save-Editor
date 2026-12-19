@@ -32,18 +32,33 @@ def verify_installer(exe: Path):
         return digest
 
     script = windows_update.HELPER.read_text(encoding="utf-8")
-    for argument, expected_code in (("--version", 1), ("--smoke-test-clean", 0)):
+    launch = "$next = [Diagnostics.Process]::Start($start)"
+    dialog = "[void][Windows.Forms.MessageBox]::Show($message, 'Cold Steel I Inventory Editor')"
+    replace = "[IO.File]::Replace($candidate, $target, $backup)"
+    rollback = "[IO.File]::Replace($backup, $target, $candidate)"
+    if any(script.count(step) != 1 for step in (launch, dialog, replace, rollback)):
+        raise ValueError("Installer changed. Check the noninteractive test hooks before launching it.")
+    cases = (("--version", 1, None), ("--smoke-test-clean", 0, None),
+             ("--smoke-test-clean", 1, replace), ("--version", 1, rollback))
+    for argument, expected_code, concurrent in cases:
         with TemporaryDirectory(prefix="CS1 test [обновление] ") as directory:
             root = Path(directory)
             target = root / exe.name
             previous = b"previous build"
             target.write_bytes(previous)
-            # Only change the launched program's arguments and suppress the expected error dialog.
+            # Use a noninteractive launch and suppress the expected error dialog.
             helper = root / "test.ps1"
-            test_script = script.replace("$next = [Diagnostics.Process]::Start($start)",
-                                         f"$start.Arguments = '{argument}'\n$next = [Diagnostics.Process]::Start($start)")
-            test_script = test_script.replace("[void][Windows.Forms.MessageBox]::Show($message, 'Cold Steel I Inventory Editor')",
-                                              "[Console]::Error.WriteLine($message)")
+            # Opening the installed EXE for writing must fail between verification and launch.
+            probe = ("try { $probe = [IO.File]::OpenWrite($target); $probe.Dispose(); "
+                     "throw 'Write lock missing.' } catch [IO.IOException] { }")
+            test_script = script.replace(launch, f"{probe}\n$start.Arguments = '{argument}'\n{launch}")
+            test_script = test_script.replace(dialog, "[IO.File]::WriteAllText($target + '.message', $message)")
+            if concurrent:
+                # Another writer updates the target after the install or rollback hash check.
+                inject = "[IO.File]::WriteAllText($target, 'concurrent build')"
+                test_script = test_script.replace(concurrent, f"{inject}\n{concurrent}")
+                if concurrent == replace:
+                    previous = b"concurrent build"
             helper.write_text(test_script + "\nif ($next) { $next.WaitForExit() }\n", encoding="utf-8")
             with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as parent:
                 try:
@@ -57,8 +72,13 @@ def verify_installer(exe: Path):
                 finally:
                     parent.communicate(b"exit\n", timeout=10)
             code = pending.process.wait(timeout=90)
-            if code != expected_code or pending.stage.exists():
+            if code != expected_code or pending.stage.exists() != (concurrent == rollback):
                 raise ValueError(f"Unexpected installer result for {argument}: {code}")
+            if concurrent == rollback:
+                recovery = pending.stage / "update.exe"
+                message = Path(str(target) + ".message").read_text(encoding="utf-8")
+                if recovery.read_bytes() != b"concurrent build" or str(recovery) not in message:
+                    raise ValueError("Rollback did not preserve and report the competing build.")
             if code == 1 and target.read_bytes() != previous:
                 raise ValueError("The installer did not restore the previous build.")
             if code == 0 and target.read_bytes() != exe.read_bytes():
@@ -127,27 +147,26 @@ def verify(directory: Path, *, full_theme: bool, save: Path | None, onefile: boo
                        if not key.upper().startswith(("PYTHON", "QT_"))}
         environment["PATH"] = os.pathsep.join(map(str, (system / "System32", system)))
         subprocess.run([str(exe), "--smoke-test-clean"], cwd=bundle, env=environment, timeout=25, check=True)
-        if full_theme:
-            copy = root / "test-slot.dat"
-            args = ["--save", str(copy)]
-            if save is None:
-                game = root / "game-fixture"
-                table = game / ITEM_TABLE
-                table.parent.mkdir(parents=True)
-                metadata = bytearray(46)
-                metadata[0], metadata[39] = 0x81, 99
-                table.write_bytes(pack("<H", 1) + b"item\0\0\0" + bytes(4) + b"SL\0" + metadata
-                                  + b"Sample Recovery Item\0Restores health\0")
-                snapshot = make_save((0, 2))
-                args += ["--game", str(game)]
-            else:
-                snapshot = save.read_bytes()
-            copy.write_bytes(snapshot)
-            subprocess.run([str(exe), "--smoke-test", *args], cwd=bundle, env=environment, timeout=25, check=True)
-            if copy.read_bytes() != snapshot or (save is not None and save.read_bytes() != snapshot):
-                raise ValueError("A smoke test changed the save or its copy.")
-            if onefile:
-                verify_installer(exe)
+        copy = root / "test-slot.dat"
+        args = ["--smoke-test" if full_theme else "--smoke-test-portable", "--save", str(copy)]
+        if save is None:
+            game = root / "game-fixture"
+            table = game / ITEM_TABLE
+            table.parent.mkdir(parents=True)
+            metadata = bytearray(46)
+            metadata[0], metadata[39] = 0x81, 99
+            table.write_bytes(pack("<H", 1) + b"item\0\0\0" + bytes(4) + b"SL\0" + metadata
+                              + b"Sample Recovery Item\0Restores health\0")
+            snapshot = make_save((0, 2))
+            args += ["--game", str(game)]
+        else:
+            snapshot = save.read_bytes()
+        copy.write_bytes(snapshot)
+        subprocess.run([str(exe), *args], cwd=bundle, env=environment, timeout=25, check=True)
+        if copy.read_bytes() != snapshot or (save is not None and save.read_bytes() != snapshot):
+            raise ValueError("A smoke test changed the save or its copy.")
+        if full_theme and onefile:
+            verify_installer(exe)
     print(f"Verified archive, checksum and startup: {archive.name}")
 
 

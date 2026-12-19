@@ -14,7 +14,7 @@ from PySide6.QtCore import QItemSelectionModel, QPoint, QSettings, QTimer, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QStyle, QStyleOptionButton
 
-from item_catalog import CatalogItem, NOTEBOOK_IDS
+from item_catalog import CatalogItem, NOTEBOOK_IDS, SEPITH_IDS
 from game_art import BLADE_CARD_TILE, RELIEF_CARD_TILE, YELLOW_ORB_TILE
 from edit_changes import EditChanges
 from qt_backend import EditorCore, ITEM_TABLE, ITEM_TEXT, ScanResult, find_game_install, read_item_text, scan_game_tables, uses_language, write_csv
@@ -54,13 +54,43 @@ class PreviewTests(TestCase):
             table.write_bytes(pack("<H", 1) + b"item\0\0\0" + bytes(4) + b"SL\0" + metadata
                               + b"Tear Balm\0Restores 800 HP\0")
             translations = root / "item-text.json"
-            for content in ('{"ru":', '[]', '{"ru":{"0":["Missing description"]}}'):
-                with self.subTest(content=content), patch("qt_backend.ITEM_TEXT", translations):
+            for content in ('{"ru":', '[]', '{"ru":{"0":["Missing description"]}}',
+                            '[' * 100_000 + ']' * 100_000, ' ' * (4 * 1024 * 1024) + '{}'):
+                with self.subTest(content=content[:40]), patch("qt_backend.ITEM_TEXT", translations):
                     translations.write_text(content, encoding="utf-8")
                     result = scan_game_tables(root)
                     self.assertEqual(result.items[0].name, "Tear Balm")
                     self.assertFalse(result.translations)
                     self.assertIn("The optional item translations could not be loaded.", result.errors)
+
+    def test_damaged_preferences_do_not_block_startup_or_subsequent_changes(self):
+        with TemporaryDirectory() as directory:
+            profile = QSettings(str(Path(directory) / "settings.ini"), QSettings.Format.IniFormat)
+            profile.setValue("preview/preferences", '[' * 100_000 + ']' * 100_000)
+            core = EditorCore(profile=profile)
+            self.assertEqual(core.language, "ru")
+            core.set_language("en")
+            self.assertEqual(EditorCore(profile=profile).language, "en")
+
+    def test_sepith_is_read_only_even_with_an_incorrect_icon_in_the_table(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            table = root / ITEM_TABLE
+            table.parent.mkdir(parents=True)
+            metadata = bytearray(46)
+            metadata[0], metadata[39] = 0x81, 99
+            records = [b"item\0\0\0" + pack("<HH", i, 0) + b"SL\0" + metadata + b"Item\0Test\0"
+                       for i in (0, *SEPITH_IDS)]
+            table.write_bytes(pack("<H", len(records)) + b"".join(records))
+            profile = QSettings(str(root / "settings.ini"), QSettings.Format.IniFormat)
+            core = EditorCore(profile=profile)
+            core.apply_scan_result(scan_game_tables(root))
+            self.assertTrue(core.can_edit(0))
+            for item_id in SEPITH_IDS:
+                self.assertFalse(core.can_edit(item_id))
+                with self.assertRaisesRegex(ValueError, "cannot be edited"):
+                    core.change({item_id: 1})
+            self.assertFalse(core.save.changed)
 
     def test_missing_translation_does_not_fall_back_to_another_language(self):
         with TemporaryDirectory() as directory:
@@ -649,6 +679,52 @@ class FileJobWindowTests(WindowTestCase):
         potion = CatalogItem("Sample Potion", "Restores health", "items", 99, 0x81, 0)
         self.scan = ScanResult(Path(self.directory.name), (), dict.fromkeys((0, 1, 4), potion))
         self.show_window(self.scan)
+
+    def test_selected_ids_match_qt_for_whole_disjoint_and_partial_rows(self):
+        window = self.window
+        table = window.cat_table
+        model = table.model()
+        selection = table.selectionModel()
+        flags = QItemSelectionModel.SelectionFlag
+        table.selectAll()
+        self.assertEqual(window.selected_ids(table), [0, 1, 4])
+        selection.clear()
+        for row in (2, 0):
+            selection.select(model.index(row, 0), flags.Select | flags.Rows)
+        self.assertEqual(window.selected_ids(table), [4, 0])
+        selection.select(model.index(1, 2), flags.Select)
+        self.assertEqual(window.selected_ids(table), [4, 0])
+        window.sort_rows("catalog", 1)
+        self.assertEqual(set(window.selected_ids(table)), {0, 4})
+
+    def test_old_table_index_after_empty_search_is_harmless(self):
+        model = self.window.cat_table.model()
+        old = model.index(2, 0)
+        self.assertEqual(old.data(Qt.ItemDataRole.UserRole), 4)
+        self.window.cat_search.setText("!no matching items!")
+        self.window.update_tables("catalog")
+        self.assertEqual(model.rowCount(), 0)
+        self.assertIsNone(model.data(old))
+
+    def test_tools_favorite_requires_an_item(self):
+        favorite = self.window.tool_btns["Избранное: выбранный предмет"]
+        self.assertFalse(favorite.isEnabled())
+        self.window.cat_table.selectRow(0)
+        self.window.navigate_section("tools")
+        self.assertTrue(favorite.isEnabled())
+        favorite.click()
+        self.assertIn(0, self.core.favorites)
+
+    def test_invalid_file_time_keeps_the_opened_slot_usable(self):
+        target = Path(self.directory.name) / "save001.dat"
+        target.write_bytes(make_save((0, 4)))
+        self.core.storage = SteamSaveStorage()
+        session = self.core.read_save(target)
+        session.modified_at = 10 ** 30
+        self.window._open_save_finished(session)
+        self.assertEqual(self.window.rail_date.text(), "—")
+        self.assertTrue(self.window.btn_savecopy.isEnabled())
+        self.assertEqual(self.core.quantity(0), 4)
 
     def noncanonical_slot(self):
         # Exercise path expansion even when Windows TEMP has no short (8.3) alias.

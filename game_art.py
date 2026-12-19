@@ -2,12 +2,14 @@
 
 import argparse
 from functools import cache
+from hashlib import file_digest
+import os
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt
+from PySide6.QtCore import QPoint, QRectF, Qt
 from PySide6.QtGui import QIcon, QImage, QPainter, QPainterPath, QPixmap, QTransform
 
 from item_catalog import CatalogItem
@@ -34,7 +36,7 @@ ARCUS_COVER_IDS = (*range(2350, 2354), *range(2700, 2714), 2716)
 ARCUS_COVER_TILES = {item_id: ARCUS_TILE_START + i for i, item_id in enumerate(ARCUS_COVER_IDS)}
 ARCUS_DLC_COVERS = {
     11: 2700, 12: 2701, 13: 2702, 14: 2703,
-    **dict(zip(range(59, 66), range(2704, 2711))),
+    **dict(zip(range(59, 66), range(2704, 2711), strict=True)),
     7001: 2711, 7003: 2712, 7011: 2716,
 }
 FOOD_TILES = {0xB5: 0x67, 0xB6: 0x68, 0xB7: 0x69, 0xB8: 0x6A, 0xB9: 0x6B}
@@ -200,8 +202,9 @@ def shared_game_art() -> GameArt:
 
 
 def _read_rgba_texture(path: Path, width: int, height: int) -> QImage:
-    data = path.read_bytes()
     length = width * height * 4
+    with path.open("rb") as stream:
+        data = stream.read(length + 8192)
     if not data.startswith(b"RYHP") or not 0 < len(data) - length < 8192:
         raise ValueError(f"Unrecognized Cold Steel I texture: {path.name}")
     if b"PTexture2D\0RGBA8\0" not in data[:-length]:
@@ -210,7 +213,7 @@ def _read_rgba_texture(path: Path, width: int, height: int) -> QImage:
     return texture.flipped(Qt.Orientation.Vertical)
 
 
-def _import_special_art(extracted: Path, package: Path, senpatcher: Path) -> None:
+def _import_special_art(extracted: Path, package: Path, senpatcher: Path, output: Path) -> None:
     cards_package = package.with_name("I_MG002.pkg")
     if not cards_package.is_file():
         return
@@ -234,42 +237,109 @@ def _import_special_art(extracted: Path, package: Path, senpatcher: Path) -> Non
         offset = QPoint(index * cell + (cell - sprite.width()) // 2, (cell - sprite.height()) // 2)
         painter.drawImage(offset, sprite)
     painter.end()
-    if not atlas.save(str(ASSETS / "special-art.png")):
+    if not atlas.save(str(output / "special-art.png")):
         raise OSError("Could not write special-art.png.")
+
+
+def _fingerprint(path: Path):
+    if path.is_symlink() or not path.is_file():
+        raise OSError(f"Expected a regular asset: {path}")
+    with path.open("rb") as stream:
+        info = os.fstat(stream.fileno())
+        return info.st_dev, info.st_ino, file_digest(stream, "sha256").digest()
+
+
+def _install_new(source: Path, target: Path) -> None:
+    # Both staging areas are on the asset volume. Never replace a concurrent file.
+    if os.name == "nt":
+        source.rename(target)
+    else:
+        target.hardlink_to(source)
+
+
+def _publish_art(output: Path) -> None:
+    """Keep the original set recoverable if Windows blocks one of the replacements."""
+    ASSETS.mkdir(exist_ok=True)
+    backup = TemporaryDirectory(prefix="cs1-art-backup-", dir=ASSETS.parent, delete=False)
+    installed = []
+    try:
+        for source in sorted(output.iterdir()):
+            target = ASSETS / source.name
+            previous = Path(backup.name) / source.name
+            original = _fingerprint(target) if target.exists() else None
+            installed.append((target, previous, original is not None, _fingerprint(source)))
+            if original is not None:
+                # Check the file actually moved, including changes just before rename.
+                target.rename(previous)
+                if _fingerprint(previous) != original:
+                    raise OSError(f"Asset changed during import: {target}")
+            _install_new(source, target)
+    except BaseException as exc:
+        failures = []
+        for target, previous, had_original, expected in reversed(installed):
+            try:
+                if had_original and not previous.exists():
+                    continue  # The initial move failed, so the target is still untouched.
+                if target.exists():
+                    if _fingerprint(target) != expected:
+                        failures.append(target.name)
+                        continue
+                    # Check the displaced file before discarding it on rollback.
+                    removed = previous.with_suffix(".removed")
+                    target.rename(removed)
+                    if _fingerprint(removed) != expected:
+                        _install_new(removed, target)
+                        failures.append(target.name)
+                        continue
+                if had_original:
+                    _install_new(previous, target)
+            except OSError:
+                failures.append(target.name)
+        if failures:
+            raise OSError(f"Could not roll back {', '.join(failures)}. Recovery files: {backup.name}") from exc
+        backup.cleanup()
+        raise
+    backup.cleanup()
 
 
 def import_art(game: Path, senpatcher: Path) -> None:
     package = game / "data/asset/D3D11_us/I_SYSTEM.pkg"
     if not package.is_file():
         package = game / "data/asset/D3D11/I_SYSTEM.pkg"
+    if not package.is_file():
+        raise FileNotFoundError(f"Cold Steel I system package not found under {game}")
+    if not senpatcher.is_file():
+        raise FileNotFoundError(f"SenPatcher not found: {senpatcher}")
     textures = (
         ("icons.png.phyre", "item-atlas.png", 512, 512),
         ("orbment_mq.png.phyre", "master-atlas.png", 512, 256),
         ("campmenu1.png.phyre", "menu-atlas.png", 1024, 1024),
     )
-    with TemporaryDirectory() as directory:
+    with TemporaryDirectory() as directory, TemporaryDirectory(dir=ASSETS.parent) as staged:
         extracted = Path(directory)
+        output = Path(staged)
         subprocess.run(
             [str(senpatcher.resolve()), "PKG.Extract", "-o", str(extracted), str(package)],
             check=True,
         )
-        ASSETS.mkdir(exist_ok=True)
-        for original, output, width, height in textures:
+        for original, filename, width, height in textures:
             upright = _read_rgba_texture(extracted / original, width, height)
-            if not upright.save(str(ASSETS / output)):
-                raise OSError(f"Could not write {output}.")
-            if output == "item-atlas.png":
+            if not upright.save(str(output / filename)):
+                raise OSError(f"Could not write {filename}.")
+            if filename == "item-atlas.png":
                 # The original white menu cursor points right in tile 0xBE.
                 cursor = upright.copy(457, 357, 19, 21)
                 for direction, angle in (("up", -90), ("down", 90)):
-                    filename = ASSETS / f"arrow-{direction}.png"
-                    if not cursor.transformed(QTransform().rotate(angle)).save(str(filename)):
-                        raise OSError(f"Could not write {filename.name}.")
-        _import_special_art(extracted, package, senpatcher)
-
-    logo = game / "data/system_us/savelogo.png"
-    if logo.is_file() and not (ASSETS / "logo.png").exists():
-        shutil.copyfile(logo, ASSETS / "logo.png")
+                    arrow = output / f"arrow-{direction}.png"
+                    if not cursor.transformed(QTransform().rotate(angle)).save(str(arrow)):
+                        raise OSError(f"Could not write {arrow.name}.")
+        _import_special_art(extracted, package, senpatcher, output)
+        logo = game / "data/system_us/savelogo.png"
+        if logo.is_file() and not (ASSETS / "logo.png").exists():
+            if QImage(str(logo), "PNG").isNull():
+                raise ValueError(f"Invalid game logo: {logo}")
+            shutil.copyfile(logo, output / "logo.png")
+        _publish_art(output)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1
+
+- Verify staged saves and backups before replacing a slot. Keep edits in memory if the final write cannot be confirmed and report recovery paths if rollback fails.
+- Protect files changed by another process during editor updates, rollback and artwork import. Keep cancelled downloads dismissed and handle malformed release notes without freezing the window.
+- Speed up sorting and quantity entry with many rows selected. Keep sepith read-only even when a modified item table assigns it an incorrect icon.
+- Show complete bulk action labels, preserve the end of long slot names in the save dialog, and distinguish an empty inventory from a search with no results.
+- Improve keyboard focus and screen reader labels. Fit the editor into a 1280 × 680 workspace.
+- Handle damaged preferences, invalid file timestamps and oversized translation packs. Exercise save loading in asset-free Windows package checks.
+
 ## 1.1.0
 
 - Check for stable GitHub releases at startup and from Tools. The single-file Windows build can download, verify and install an update after confirmation.

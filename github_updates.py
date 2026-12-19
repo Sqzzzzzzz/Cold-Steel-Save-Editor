@@ -67,7 +67,8 @@ def release_notes(body: str, language: str) -> str:
                  if any(sections[key])), "")
     text = re.sub(r"(?m)^#{1,6}\s+", "", text)
     text = re.sub(r"(?m)^[-*] +", "• ", text)
-    text = re.sub(r"!?\[([^\]\n]*)\]\(https?://[^)\n]*\)", r"\1", text)
+    # Do not rescan the rest of the line for each unmatched opening bracket.
+    text = re.sub(r"!?\[([^\[\]\n]*)\]\(https?://[^\[)\n]*\)", r"\1", text)
     return text.replace("**", "").replace("`", "").strip()
 
 

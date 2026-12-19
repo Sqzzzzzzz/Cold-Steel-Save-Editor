@@ -52,7 +52,7 @@ class InventoryModel(QAbstractTableModel):
                                   [Qt.ItemDataRole.ToolTipRole])
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if not index.isValid():
+        if not index.isValid() or index.row() >= len(self.rows) or index.column() >= len(self.headers):
             return None
         row = self.rows[index.row()]
         column = index.column()
@@ -74,6 +74,15 @@ class InventoryModel(QAbstractTableModel):
 
     def index_for_id(self, item_id):
         return self.index(self.positions.get(item_id, -1), 0)
+
+    def selected_ids(self, selection):
+        # A normal row selection consists of whole ranges. Avoid creating a Qt
+        # index and crossing the Python/Qt boundary for every row on Ctrl+A.
+        ranges = selection.selection()
+        last = self.columnCount() - 1
+        if all(span.left() == 0 and span.right() == last for span in ranges):
+            return [row.item_id for span in ranges for row in self.rows[span.top():span.bottom() + 1]]
+        return [index.data(Qt.ItemDataRole.UserRole) for index in selection.selectedRows()]
 
     def replace_rows(self, rows):
         positions = {row.item_id: i for i, row in enumerate(rows)}

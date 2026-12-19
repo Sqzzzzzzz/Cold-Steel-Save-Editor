@@ -74,7 +74,7 @@ def main() -> None:
         from PySide6.QtWidgets import QApplication
         from game_art import GameArt
 
-        app = QApplication([])
+        _app = QApplication([])  # Keep Qt alive while rendering the icon.
         icon = GameArt().menu_icon("inventory")
         icon_path = build / "cs1-editor.ico"
         if icon.isNull() or not icon.pixmap(42, 42).save(str(icon_path), "ICO"):

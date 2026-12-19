@@ -8,7 +8,7 @@ from functools import cache
 import math
 from PySide6.QtCore import QEvent, Qt, QPointF, QRect, QRectF, QSize
 from PySide6.QtGui import (
-    QColor, QPainter, QPainterPath, QPen, QBrush, QLinearGradient,
+    QColor, QPainter, QPainterPath, QPen, QLinearGradient,
     QPolygonF, QPixmap, QIcon, QFont, QFontMetrics,
 )
 from PySide6.QtWidgets import (
@@ -140,10 +140,9 @@ class HudButton(QPushButton):
                 p.setPen(QPen(QColor('#EAD8DA'),1,Qt.PenStyle.DotLine))
                 p.drawRect(self.rect().adjusted(2,2,-3,-3))
             p.end();return
-        f=self.font();f.setPixelSize(17 if nav else 14 if role.startswith('toolbar') else 14);f.setStretch(93)
+        f=self.font();f.setPixelSize(16 if nav else 14)
+        f.setStretch(85 if role.startswith('toolbar') else 93)
         f.setWeight(QFont.Weight.Medium if nav else QFont.Weight.Normal)
-        if nav:f.setPixelSize(16);f.setStretch(93)
-        if role.startswith('toolbar'):f.setStretch(85)
         p.setFont(f)
         text=self.text();icon=self.icon()
         left=role.startswith('toolbar') or nav
@@ -187,7 +186,12 @@ class AngularTab(QPushButton):
             p.setPen(QPen(QColor(240,105,117,80),5));p.drawLine(21,8,w-36,8)
             p.setPen(QPen(QColor('#E1646F'),1));p.drawLine(22,h-6,w-10,h-6)
         p.setFont(self.font());p.setPen(QColor('#F3FBFF'))
-        p.drawText(QRect(12,5,w-35,h-5),Qt.AlignmentFlag.AlignCenter,self.text());p.end()
+        p.drawText(QRect(12,5,w-35,h-5),Qt.AlignmentFlag.AlignCenter,self.text())
+        if self.hasFocus():
+            p.setPen(QPen(QColor('#FCE8EB'),1,Qt.PenStyle.DotLine))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(QRect(13,13,w-42,h-24))
+        p.end()
 
 
 class Backdrop(QWidget):

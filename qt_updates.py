@@ -121,7 +121,8 @@ class UpdateController(QObject):
         self.cancelled.set()
 
     def _tick(self):
-        if self.downloading:
+        # setValue can reopen a cancelled progress dialog during a slow network read.
+        if self.downloading and not self.cancelled.is_set():
             self.dialog.setValue(self.progress)
         if not self.job.done():
             return

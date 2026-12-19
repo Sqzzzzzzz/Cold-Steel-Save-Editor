@@ -2,6 +2,8 @@
 
 import re
 
+from cs1 import SaveRecoveryError
+
 
 RU = {
     "Choose a .csv file for inventory export.": "Для экспорта инвентаря выберите файл .csv.",
@@ -22,6 +24,13 @@ RU = {
     "Another program replaced the slot during saving. Its version was kept.":
         "Другая программа заменила слот во время записи. Её версия сохранена.",
     "The additional recovery file could not be removed.": "Не удалось удалить дополнительный файл восстановления.",
+    "Could not restore the slot. Check the recovery files.":
+        "Не удалось восстановить слот. Проверьте файлы восстановления.",
+    "Could not verify the backup. Saving was cancelled.":
+        "Не удалось проверить резервную копию. Запись отменена.",
+    "Could not verify the saved slot. Keep your edits and check the backup.":
+        "Не удалось проверить записанный слот. Сохраните правки отдельно и проверьте резервную копию.",
+    "Temporary file verification failed.": "Не удалось проверить временный файл.",
     "This Master Quartz is already equipped.": "Этот мастер-кварц уже экипирован.",
     "The inventory has no free slots.": "В инвентаре нет свободных слотов.",
     "Game directory not found": "Папка игры не найдена.",
@@ -43,10 +52,14 @@ def error_text(error, language: str) -> str:
     message = str(error)
     if language != "ru":
         return message
+    if isinstance(error, SaveRecoveryError):
+        return "\n".join((RU.get(error.message, error.message), *map(str, error.paths)))
     limit = re.fullmatch(r"Quantity must be between 0 and (\d+)\.", message)
     if limit:
         return f"Количество должно быть от 0 до {limit[1]}."
     if isinstance(error, FileExistsError):
+        if message.startswith("The recovery path already exists. Retry saving.\n"):
+            return "Файл восстановления уже существует. Повторите запись.\n" + message.partition("\n")[2]
         return "Файл уже существует. Выберите другое имя."
     duplicate = re.fullmatch(r"Duplicate (inventory ID|item ID) ([\dA-F]+) in the (save|t_item\.tbl)\.", message)
     if duplicate:

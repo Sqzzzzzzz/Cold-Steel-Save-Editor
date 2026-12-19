@@ -107,6 +107,11 @@ class UpdateTests(TestCase):
         with self.assertRaises(updates.UpdateError):
             updates.check_for_update("1.0.9")
 
+    def test_unmatched_brackets_do_not_swallow_the_next_release_link(self):
+        prefix = "[" * 30000
+        self.assertEqual(updates.release_notes(prefix + "[fix](https://github.com/fix)", "en"),
+                         prefix + "fix")
+
     def test_offsite_and_insecure_redirects_are_rejected(self):
         handler = updates._ReleaseRedirect()
         for url in ("http://release-assets.githubusercontent.com/file", "https://github.com.example/file",

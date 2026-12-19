@@ -103,7 +103,15 @@ def uses_language(text: str, language: str) -> bool:
 def read_item_text() -> dict[str, dict[ItemKey, tuple[str, str]]]:
     if not ITEM_TEXT.is_file():
         return {}
-    raw = json.loads(ITEM_TEXT.read_text(encoding="utf-8"))
+    # A broken optional pack should not exhaust memory or prevent the native scan.
+    with ITEM_TEXT.open("rb") as stream:
+        content = stream.read(4 * 1024 * 1024 + 1)
+    if len(content) > 4 * 1024 * 1024:
+        raise ValueError("Invalid item translations.")
+    try:
+        raw = json.loads(content.decode("utf-8-sig"))
+    except RecursionError as exc:
+        raise ValueError("Invalid item translations.") from exc
     if not isinstance(raw, dict):
         raise ValueError("Invalid item translations.")
     translations = {}
@@ -188,7 +196,7 @@ class EditorCore:
         self.profile = profile if profile is not None else QSettings("ColdSteelSaveEditor", "ColdSteelI")
         try:
             self.settings = json.loads(self.profile.value("preview/preferences", "{}"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             self.settings = {}
         if not isinstance(self.settings, dict):
             self.settings = {}

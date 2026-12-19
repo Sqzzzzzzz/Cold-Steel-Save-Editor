@@ -22,8 +22,10 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--save", type=Path, help="Open a Cold Steel I save file")
     mode.add_argument("--demo", action="store_true", help="Use the sample inventory")
-    parser.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--smoke-test-clean", action="store_true", help=argparse.SUPPRESS)
+    smoke = parser.add_mutually_exclusive_group()
+    smoke.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
+    smoke.add_argument("--smoke-test-portable", action="store_true", help=argparse.SUPPRESS)
+    smoke.add_argument("--smoke-test-clean", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     app = QApplication(sys.argv[:1])
@@ -34,7 +36,8 @@ def main() -> int:
     for role in (QPalette.ColorRole.ButtonText, QPalette.ColorRole.Text, QPalette.ColorRole.WindowText):
         palette.setColor(role, QColor("#f2e9e8"))
     app.setPalette(palette)
-    temporary = TemporaryDirectory(prefix="cs1-smoke-") if args.smoke_test or args.smoke_test_clean else None
+    test_catalog = args.smoke_test or args.smoke_test_portable
+    temporary = TemporaryDirectory(prefix="cs1-smoke-") if test_catalog or args.smoke_test_clean else None
     profile = (
         QSettings(str(Path(temporary.name) / "profile.ini"), QSettings.Format.IniFormat)
         if temporary else None
@@ -74,19 +77,22 @@ def main() -> int:
     if args.save:
         QTimer.singleShot(0, lambda: window.open_save(args.save))
 
-    if args.smoke_test:
+    if test_catalog:
         poll = QTimer(window)
 
         def check_window():
             if not window.core.catalog or window.scan_thread is not None or (args.save and window.core.source is None):
                 return
             window.navigate_section("catalog")
+            resources = (
+                not window.centralWidget().texture.isNull(),
+                not window.rail_watermark.mark.isNull(),
+                not window._icon(0).isNull(),
+                *(0 in window.core.translations.get(language, {}) for language in ("ru", "en")),
+            )
             ready = (
                 window.isVisible() and window.cat_table.model().rowCount() > 0
-                and not window.centralWidget().texture.isNull()
-                and not window.rail_watermark.mark.isNull()
-                and not window._icon(0).isNull()
-                and all(0 in window.core.translations.get(language, {}) for language in ("ru", "en"))
+                and (not any(resources) if args.smoke_test_portable else all(resources))
                 and (args.save is None or window.core.source == args.save.resolve())
             )
             window.close()

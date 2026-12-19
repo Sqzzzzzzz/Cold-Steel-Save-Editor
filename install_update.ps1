@@ -42,13 +42,23 @@ try {
         }
     }
     $installed = $true
+    # A concurrent write between the preflight hashes and Replace must not be
+    # discarded. Verify what was actually displaced before starting the new EXE.
+    if (!(Test-EditorFile $backup $env:CS1_CURRENT_HASH)) { throw 'Unexpected replacement.' }
     $start = [Diagnostics.ProcessStartInfo]::new($target)
     $start.UseShellExecute = $false
     $start.WorkingDirectory = [IO.Path]::GetDirectoryName($target)
     $eventName = 'Local\CS1-Ready-' + [Guid]::NewGuid().ToString('N')
     $started = [Threading.EventWaitHandle]::new($false, 'ManualReset', $eventName)
     $start.EnvironmentVariables['CS1_READY_EVENT'] = $eventName
-    $next = [Diagnostics.Process]::Start($start)
+    # Keep the verified file read-only for other processes until Windows loads it.
+    $launchLock = [IO.File]::OpenRead($target)
+    try {
+        if (!(Test-EditorFile $target $env:CS1_NEW_HASH)) { throw 'Installed file changed.' }
+        $next = [Diagnostics.Process]::Start($start)
+    } finally {
+        $launchLock.Dispose()
+    }
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     while (!$started.WaitOne(250)) {
         if ($next.HasExited -or [DateTime]::UtcNow -ge $deadline) { throw 'Startup failed.' }
@@ -72,13 +82,18 @@ try {
     if ([IO.File]::Exists($backup)) { $message += [Environment]::NewLine + $backup }
     try {
         if (![IO.File]::Exists($backup)) {
-            [IO.File]::Delete($candidate)
+            # Rollback also uses Replace. A writer may have changed the target
+            # after its hash check, leaving their version in the candidate path.
+            if ([IO.File]::Exists($candidate) -and (Test-EditorFile $candidate $env:CS1_NEW_HASH)) {
+                [IO.File]::Delete($candidate)
+            }
             [IO.File]::Delete($ready)
-            [IO.Directory]::Delete($stage)
+            if (![IO.File]::Exists($candidate)) { [IO.Directory]::Delete($stage) }
         }
     } catch {
         # A locked download must not suppress the recovery message.
     }
+    if ([IO.File]::Exists($candidate)) { $message += [Environment]::NewLine + $candidate }
     Add-Type -AssemblyName System.Windows.Forms
     [void][Windows.Forms.MessageBox]::Show($message, 'Cold Steel I Inventory Editor')
     exit 1

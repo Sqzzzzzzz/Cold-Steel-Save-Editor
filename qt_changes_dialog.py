@@ -3,9 +3,9 @@ from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QTableWidget,
-    QTableWidgetItem, QHeaderView, QAbstractItemView,
+    QTableWidgetItem, QHeaderView, QAbstractItemView, QSizePolicy,
 )
-from qt_hud_widgets import HudButton, hud_icon
+from qt_hud_widgets import ElideLabel, HudButton, hud_icon
 
 
 class ChangesDialog(QDialog):
@@ -27,7 +27,9 @@ class ChangesDialog(QDialog):
         layout.addWidget(self.summary)
         if save_mode:
             action=t('Сохранение отдельной копии','Save a separate copy') if save_mode=='copy' else t('Перезапись с резервной копией','Overwrite with a backup')
-            self.destination=QLabel(action+' · '+(source.name if source else t('Предпросмотр','Preview')))
+            self.destination=ElideLabel(action+' · '+(source.name if source else t('Предпросмотр','Preview')),
+                                        mode=Qt.TextElideMode.ElideMiddle)
+            self.destination.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
             if source:
                 self.destination.setToolTip(str(source))
             self.destination.setObjectName('reviewDestination');layout.addWidget(self.destination)

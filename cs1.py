@@ -1,6 +1,6 @@
 """Binary inventory records for the Cold Steel I Steam save format."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 import os
@@ -8,7 +8,7 @@ from pathlib import Path
 from struct import Struct, unpack_from
 from tempfile import NamedTemporaryFile
 
-from item_catalog import CatalogItem, EMPTY_ID, read_catalog
+from item_catalog import CatalogItem, EMPTY_ID, read_catalog as read_catalog
 
 
 SAVE_SIZE = 460992
@@ -34,6 +34,40 @@ class OverwriteResult:
     @property
     def displaced_backup(self) -> Path:
         return self.backup.with_suffix(".displaced.bak")
+
+
+class SaveRecoveryError(OSError):
+    """A failed or unconfirmed write with recovery paths the user must see."""
+
+    def __init__(self, message: str, *paths: Path):
+        self.message = message
+        self.paths = paths
+        super().__init__("\n".join((message, *map(str, paths))))
+
+
+def _check_recovery_path(path: Path):
+    # ReplaceFileW overwrites an existing backup, including a previous recovery.
+    try:
+        path.lstat()  # A dangling symlink also occupies the name.
+    except FileNotFoundError:
+        return
+    raise FileExistsError(f"The recovery path already exists. Retry saving.\n{path}")
+
+
+def _finish_replacement(result: OverwriteResult, original: bytes) -> OverwriteResult:
+    displaced = result.displaced_backup
+    try:
+        with displaced.open("rb") as stream:
+            matches = stream.read(SAVE_SIZE + 1) == original
+    except OSError:
+        return OverwriteResult(result.backup, "The additional recovery file could not be verified.")
+    if not matches:
+        return OverwriteResult(result.backup, "Another program replaced the slot during saving. Its version was kept.")
+    try:
+        displaced.unlink(missing_ok=True)
+    except OSError:
+        return OverwriteResult(result.backup, "The additional recovery file could not be removed.")
+    return result
 
 
 def _read_inventory_block(data: bytes, start: int, end: int) -> dict[int, int]:
@@ -142,45 +176,63 @@ class Save:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         backup = path.with_name(f"{path.name}.{stamp}.bak")
         result = OverwriteResult(backup)
-        with staged_file(path, candidate) as temporary:
+        if os.name == "nt":
+            _check_recovery_path(result.displaced_backup)
+        with staged_file(path, candidate) as temporary, ExitStack() as locks:
             with staged_file(backup, self.original) as staged_backup:
                 publish_new(staged_backup, backup)
-            if os.name == "nt":
-                displaced = result.displaced_backup
-                try:
-                    with read_without_writers(path) as stream:
-                        if stream.read(SAVE_SIZE + 1) != self.original:
-                            raise ValueError("The source save changed on disk. Reopen it or save a copy.")
+            # Keep the verified backup protected until recovery cleanup is complete.
+            try:
+                saved = locks.enter_context(read_without_writers(backup, allow_rename=False))
+                if saved.read(SAVE_SIZE + 1) != self.original:
+                    raise ValueError("Backup contents changed.")
+            except (OSError, ValueError) as exc:
+                raise SaveRecoveryError("Could not verify the backup. Saving was cancelled.", backup) from exc
+            with read_without_writers(path) as stream:
+                if stream.read(SAVE_SIZE + 1) != self.original:
+                    raise ValueError("The source save changed on disk. Reopen it or save a copy.")
+                # ReplaceFileW requires the candidate handle to be closed before replacement.
+                with read_without_writers(temporary, allow_rename=False) as staged:
+                    if staged.read(SAVE_SIZE + 1) != candidate:
+                        raise OSError("Temporary file verification failed.")
+                if os.name == "nt":
+                    displaced = result.displaced_backup
+                    _check_recovery_path(displaced)
+                    try:
                         replace_with_backup(path, temporary, displaced)
-                except OSError:
-                    # ReplaceFile can fail after moving the old file aside.
-                    if displaced.is_file():
-                        try:
-                            publish_new(displaced, path)
-                        except OSError:
-                            pass
-                    raise
-                # The slot is already saved. Retain the recovery file if it cannot be verified.
-                try:
-                    with displaced.open("rb") as stream:
-                        matches = stream.read(SAVE_SIZE + 1) == self.original
-                except OSError:
-                    return OverwriteResult(backup, "The additional recovery file could not be verified.")
-                if not matches:
-                    return OverwriteResult(backup, "Another program replaced the slot during saving. Its version was kept.")
-                try:
-                    displaced.unlink(missing_ok=True)
-                except OSError:
-                    return OverwriteResult(backup, "The additional recovery file could not be removed.")
-            else:
-                verify_source()
-                os.replace(temporary, path)
+                    except OSError:
+                        # ReplaceFile can fail after moving the old file aside.
+                        if displaced.is_file():
+                            try:
+                                publish_new(displaced, path)
+                            except OSError as exc:
+                                raise SaveRecoveryError(
+                                    "Could not restore the slot. Check the recovery files.", backup, displaced
+                                ) from exc
+                        raise
+                else:
+                    os.replace(temporary, path)
+            if os.name == "nt":
+                result = _finish_replacement(result, self.original)
+        # Do not let the editor discard pending changes if another writer won the race.
+        try:
+            if Save.open(path).original != candidate:
+                raise ValueError("The slot changed after replacement.")
+        except (OSError, ValueError) as exc:
+            paths = (backup, result.displaced_backup) if result.warning else (backup,)
+            raise SaveRecoveryError(
+                "Could not verify the saved slot. Keep your edits and check the backup.", *paths
+            ) from exc
         return result
 
 
 @contextmanager
-def read_without_writers(path: Path):
-    """On Windows allow reads and renames while blocking writes to the verified file."""
+def read_without_writers(path: Path, *, allow_rename: bool = True):
+    """Block writers on Windows, allowing renames only for the slot being replaced."""
+    if os.name != "nt":
+        with path.open("rb") as stream:
+            yield stream
+        return
     import ctypes
     from ctypes import wintypes
     import msvcrt
@@ -190,8 +242,8 @@ def read_without_writers(path: Path):
     create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
                        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
     create.restype = wintypes.HANDLE
-    # GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL.
-    handle = create(str(path), 0x80000000, 0x1 | 0x4, None, 3, 0x80, None)
+    sharing = 0x1 | (0x4 if allow_rename else 0)  # FILE_SHARE_READ, optional FILE_SHARE_DELETE.
+    handle = create(str(path), 0x80000000, sharing, None, 3, 0x80, None)
     if handle == ctypes.c_void_p(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
@@ -220,14 +272,23 @@ def staged_file(destination: Path, data: bytes):
     temporary = None
     try:
         with NamedTemporaryFile(dir=destination.parent, prefix=f".{destination.name}.", delete=False) as stream:
+            identity = os.fstat(stream.fileno())
             temporary = Path(stream.name)
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
+            stream.seek(0)
+            if stream.read(len(data) + 1) != data:
+                raise OSError("Temporary file verification failed.")
         yield temporary
     finally:
         if temporary is not None:
-            temporary.unlink(missing_ok=True)
+            # A successful rename releases the old name for reuse by another process.
+            try:
+                if os.path.samestat(identity, temporary.lstat()):
+                    temporary.unlink()
+            except FileNotFoundError:
+                pass
 
 
 def publish_new(temporary: Path, destination: Path):

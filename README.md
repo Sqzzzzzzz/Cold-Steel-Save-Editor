@@ -23,7 +23,7 @@ A Windows inventory editor for **The Legend of Heroes: Trails of Cold Steel I** 
 
 ## Requirements and installation
 
-- 64-bit Windows 10 or 11. The Windows build includes Python and Qt.
+- 64-bit Windows 10 (version 1809 or later) or Windows 11, following the [Qt 6.11 platform requirements](https://doc.qt.io/qt-6.11/supported-platforms.html#desktop-platforms). The Windows build includes Python and Qt.
 - The Steam PC installation of **Trails of Cold Steel I**, with its item table at `data/text/dat_us/t_item.tbl`.
 - A version-8 XSEED PC save (460,992 bytes) for inventory editing. Other games, console saves and other PC editions are outside the verified scope.
 
@@ -99,6 +99,8 @@ python -m venv .venv
 The single-file build extracts its runtime files to a temporary directory at startup. For a folder-based build, omit `--onefile` from the three commands and verify the ZIP in `release/local`.
 
 Installed-game UI tests use the same Steam library discovery as the editor. GUI tests for background file operations use synthetic data and run without the game. The Windows workflow also starts the packaged executable with and without a synthetic save.
+
+To check an asset-free build, pass `--without-assets` to both build and packaging commands. Run the verifier without `--full-theme` on `release/onefile-portable` (single EXE) or `release/portable` (folder build). Both variants must load the test inventory without bundled artwork or translations.
 
 For each release, update `version.py` and the English and Russian sections of [the release notes](docs/release-notes.md). Keep the headings `## What's new`, `## Что нового` and `## Installation` so the editor can display the appropriate text. The Windows workflow uses these notes for the draft GitHub release. Update checks use the latest published stable release.
 

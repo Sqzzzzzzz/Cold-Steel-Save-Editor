@@ -12,14 +12,14 @@ from itertools import groupby
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSize, QRectF, QRect, QPoint, QPointF, Signal, Slot, QObject, QThread, QSignalBlocker, QUrl, QEvent, QItemSelection, QItemSelectionModel, QLibraryInfo, QTranslator
-from PySide6.QtGui import QColor, QPainter, QPen, QFont, QFontMetrics, QPolygonF, QPixmap, QIcon, QPainterPath, QLinearGradient, QBrush, QRadialGradient, QDesktopServices, QPixmapCache
+from PySide6.QtCore import Qt, QTimer, QSize, QRect, QPoint, Signal, Slot, QObject, QThread, QSignalBlocker, QUrl, QEvent, QItemSelection, QItemSelectionModel, QLibraryInfo, QTranslator
+from PySide6.QtGui import QColor, QPainter, QPen, QFont, QPixmap, QIcon, QPainterPath, QLinearGradient, QBrush, QDesktopServices, QPixmapCache
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QLineEdit,
+    QApplication, QMainWindow, QWidget, QFrame, QLabel, QLineEdit,
     QSpinBox, QComboBox, QCheckBox, QTreeWidget, QTreeWidgetItem, QTableView,
     QHeaderView, QAbstractItemView, QHBoxLayout, QVBoxLayout,
     QGridLayout, QStackedWidget, QMessageBox, QFileDialog, QScrollArea,
-    QPlainTextEdit, QSizePolicy, QStyle, QStatusBar, QSizeGrip
+    QPlainTextEdit, QSizePolicy, QSizeGrip
 )
 
 from categories import GROUPS, CATEGORY_NAMES, category_of, item_in_category
@@ -128,7 +128,7 @@ class MainWindow(QMainWindow):
         self.art = shared_game_art()
         self.setWindowIcon(self.art.menu_icon('inventory'))
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
-        self.resize(1536,864);self.setMinimumSize(1280,720)
+        self.resize(1536,864);self.setMinimumSize(1280,680)
         self.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors,True)
         self.active_item_id=None
         self.filter_group='all'
@@ -470,6 +470,8 @@ class MainWindow(QMainWindow):
         self.add_one=add_button('+1 каждому',lambda:self.apply_bulk(1))
         self.add_bulk=add_button('Добавить выбранные',lambda:self.apply_bulk(),'primary')
         self.add_one.setFixedHeight(39);self.add_bulk.setFixedHeight(39)
+        # The painted HUD captions need more padding than a native QPushButton.
+        self.add_one.setMinimumWidth(145);self.add_bulk.setMinimumWidth(165)
         bulk.addWidget(self.add_one);bulk.addWidget(self.add_bulk);self.bulk_bar.hide();content.addWidget(self.bulk_bar)
         row.addLayout(content,1);return page
 
@@ -490,6 +492,7 @@ class MainWindow(QMainWindow):
         self.inv_bulk_bar=QWidget();bulk=QHBoxLayout(self.inv_bulk_bar);bulk.setContentsMargins(0,0,0,0)
         self.inv_selection_info=glass_label('','muted',10);bulk.addWidget(self.inv_selection_info,1)
         self.del_bulk=add_button('Удалить выбранные',self.delete_bulk,'danger');self.del_bulk.setFixedHeight(39)
+        self.del_bulk.setMinimumWidth(202)
         self.del_bulk.setIcon(hud_icon('remove',20));bulk.addWidget(self.del_bulk);l.addWidget(self.inv_bulk_bar)
         self.inv_bulk_bar.hide();row.addLayout(l,1);return page
 
@@ -597,7 +600,7 @@ class MainWindow(QMainWindow):
         l.addLayout(secondary);separator()
         self.description_title=glass_label('Описание и характеристики','descriptionTitle',12);l.addWidget(self.description_title)
         self.description=QPlainTextEdit();self.description.setReadOnly(True);self.description.setObjectName('itemDescription')
-        self.description.setMinimumHeight(110);l.addWidget(self.description,1)
+        self.description.setMinimumHeight(76);l.addWidget(self.description,1)
         self.safe_note=glass_label('','muted',9);self.safe_note.hide()
 
     def _only_missing(self,v):
@@ -702,8 +705,16 @@ class MainWindow(QMainWindow):
         self.tabcat.setText(t('Каталог предметов','Item catalog'));self.tabinv.setText(t('Мой инвентарь','My inventory'))
         self.cat_search.setPlaceholderText(t('Поиск по названию, ID или описанию…','Search by name, ID or description…'))
         self.inv_search.setPlaceholderText(t('Поиск по названию, ID или описанию…','Search by name, ID or description…'))
-        self.inventory_hint.setText(t('Предметы в загруженном сохранении','Items in the opened save') if self.core.storage else
-                                    t('Предметы в учебном инвентаре','Items in the sample inventory'))
+        self.lang.setAccessibleName(t('Язык интерфейса','Interface language'))
+        self.cat_search.setAccessibleName(t('Поиск в каталоге','Search catalog'))
+        self.inv_search.setAccessibleName(t('Поиск в инвентаре','Search inventory'))
+        self.cat_table.setAccessibleName(self.tabcat.text())
+        self.inv_table.setAccessibleName(self.tabinv.text())
+        self.cat_tree.setAccessibleName(t('Категории каталога','Catalog categories'))
+        self.inv_tree.setAccessibleName(t('Категории инвентаря','Inventory categories'))
+        self.id_field.setAccessibleName(t('ID предмета','Item ID'))
+        self.cat_quick_favorite.setAccessibleName(t('Избранное в каталоге','Catalog favorites'))
+        self.inv_quick_favorite.setAccessibleName(t('Избранное в инвентаре','Inventory favorites'))
         self.missing.setText(t('Показывать только отсутствующие','Show missing only'))
         self.present.setText(t('Только имеющиеся','Owned only'))
         self.filter_button.setText(t('Фильтры ▾','Filters ▾'))
@@ -712,7 +723,9 @@ class MainWindow(QMainWindow):
         for action,text in zip(self.source_actions,sources):action.setText(text)
         for symbol,ru,en in [('minimize','Свернуть','Minimize'),('maximize','Развернуть / восстановить','Maximize / restore'),('close','Закрыть','Close')]:
             self.window_buttons[symbol].setToolTip(t(ru,en))
+            self.window_buttons[symbol].setAccessibleName(t(ru,en))
         self.help_button.setToolTip(t('Справка','Help'))
+        self.help_button.setAccessibleName(self.help_button.toolTip())
         selected_source=self.source.currentIndex()
         self.source.blockSignals(True);self.source.clear();self.source.addItems(sources)
         self.source.setCurrentIndex(max(0,selected_source));self.source.blockSignals(False)
@@ -730,7 +743,9 @@ class MainWindow(QMainWindow):
         self.reset_btn.setText(t('Сбросить правки','Reset edits'))
         self.favorite_btn.setText('☆')
         self.favorite_btn.setToolTip(t('Добавить в избранное или удалить из него','Add to or remove from favorites'))
+        self.favorite_btn.setAccessibleName(self.favorite_btn.toolTip())
         self.description_title.setText(t('Описание и характеристики','Description & stats'))
+        self.description.setAccessibleName(self.description_title.text())
         self.qty_preset_caption.setText(t('БЫСТРОЕ КОЛИЧЕСТВО','QUICK QUANTITY'))
         self.safe_note.setText(t('При перезаписи слота редактор создаёт резервную копию.',
                                  'Overwriting a slot creates a backup.') if self.core.storage else
@@ -797,7 +812,7 @@ class MainWindow(QMainWindow):
         self.btn_overwrite.setToolTip(self.msg('Записать с резервной копией','Save with a backup'))
         self.btn_savecopy.setToolTip(self.msg('Сохранить отдельную копию (Ctrl+S)','Save a separate copy (Ctrl+S)'))
         self.big_icon.setFixedSize(74 if compact else 92,104 if compact else 112)
-        self.detail.layout().setSpacing(3 if self.height()<800 else 7)
+        self.detail.layout().setSpacing(2 if self.height()<720 else 3 if self.height()<800 else 7)
         self.detail.layout().setContentsMargins(18 if self.height()<800 else 22,10 if self.height()<800 else 15,18 if self.height()<800 else 22,16 if self.height()<800 else 25)
         margins=self.detail.layout().contentsMargins()
         field_width=(detail-margins.left()-margins.right()-self.big_icon.width()-14-8)//2
@@ -809,7 +824,7 @@ class MainWindow(QMainWindow):
         self.id_caption.setText('ID' if compact or self.id_caption.fontMetrics().horizontalAdvance(id_caption)>field_width else id_caption)
         self._refresh_quantity_caption()
         for button in (self.apply_btn,self.delete_btn,self.undo_btn,self.reset_btn):
-            button.setFixedHeight(40 if self.height()<800 else 48)
+            button.setFixedHeight(36 if self.height()<720 else 40 if self.height()<800 else 48)
         self.reset_btn.setText(self.msg('Сбросить','Reset') if compact else self.msg('Сбросить правки','Reset edits'))
         self.delete_btn.setText(self.msg('Удалить из сохранения','Delete from save') if compact else self.msg('Удалить предмет из сохранения','Delete from save'))
         if self.active_item_id is not None:
@@ -1068,6 +1083,8 @@ class MainWindow(QMainWindow):
             if kind=='catalog':
                 self.catalog_counter.setText(self.msg(f'НАЙДЕНО ПРЕДМЕТОВ: {len(rows)}',f'ITEMS FOUND: {len(rows)}'))
                 self._show_catalog_empty(not rows)
+            else:
+                self._refresh_inventory_hint(bool(rows))
         if only:
             self._refresh_view_footer()
         else:
@@ -1088,6 +1105,20 @@ class MainWindow(QMainWindow):
             header.setSortIndicator(col,order)
         self._set_table_rows(table,rows)
         self.selection_changed(table)
+
+    def _refresh_inventory_hint(self,has_rows):
+        if self.core.save is None:
+            text=(self.msg('Откройте сохранение (Ctrl+O).','Open a save (Ctrl+O).') if self.core.storage else
+                  self.msg('Загрузите каталог для учебного инвентаря.','Load the catalog to use the sample inventory.'))
+        elif not self.core.save.quantities:
+            text=self.msg('Инвентарь пуст.','The inventory is empty.')
+        elif not has_rows:
+            text=self.msg('Предметы не найдены. Проверьте поиск и фильтры.','No items found. Check the search and filters.')
+        elif self.core.storage:
+            text=self.msg('Предметы в загруженном сохранении','Items in the opened save')
+        else:
+            text=self.msg('Предметы в учебном инвентаре','Items in the sample inventory')
+        self.inventory_hint.setText(text)
 
     def _show_catalog_empty(self,empty):
         self.catalog_empty.setVisible(empty)
@@ -1138,7 +1169,7 @@ class MainWindow(QMainWindow):
         return CATEGORY_EN.get(key,key.title())
 
     def selected_ids(self,table):
-        return [index.data(Qt.ItemDataRole.UserRole) for index in table.selectionModel().selectedRows()]
+        return table.model().selected_ids(table.selectionModel())
 
     def _sync_selection(self,table,ids=None):
         section=getattr(self,'current_section','catalog')
@@ -1182,6 +1213,7 @@ class MainWindow(QMainWindow):
         self._quantity_user_edited=False
         editable=self.core.can_edit(iid)
         self.favorite_btn.setEnabled(isinstance(iid,int))
+        self.tool_btns['Избранное: выбранный предмет'].setEnabled(isinstance(iid,int))
         self._refresh_quantity_caption()
         if iid is None:
             with QSignalBlocker(self.qty):
@@ -1639,9 +1671,7 @@ class MainWindow(QMainWindow):
             self.refresh_quantity_note()
 
     def icon_report(self):
-        missing=[]
-        for i,record in self.core.visible().items():
-            if self._icon(i).isNull():missing.append(f'{i}: {self.core.item_name(i)}')
+        missing=[f'{i}: {self.core.item_name(i)}' for i in self._catalog_view() if self._icon(i).isNull()]
         self.show_report(self.msg('Отсутствующие оригинальные иконки','Missing original icons'),missing)
 
     def show_report(self,title,lines,count=True):
@@ -1671,7 +1701,12 @@ class MainWindow(QMainWindow):
             self.rail_file.setText(source.name)
             self.rail_folder.setText(str(source.parent))
             stamp = self.core.save.modified_at
-            self.rail_date.setText(datetime.fromtimestamp(stamp).strftime('%d.%m.%Y %H:%M') if stamp else '—')
+            try:
+                date = datetime.fromtimestamp(stamp).strftime('%d.%m.%Y %H:%M') if stamp is not None else '—'
+            except (OSError, OverflowError, ValueError):
+                # Windows file times can precede the range supported by localtime().
+                date = '—'
+            self.rail_date.setText(date)
             self.rail_state.setText(self.msg('Копия создана','Backup created') if backup else
                                     self.msg('Файл загружен','File loaded'))
             self.save_line.setText(self.msg(f'Открыто: {source}', f'Opened: {source}'))

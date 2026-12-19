@@ -204,3 +204,28 @@ class UpdateWindowTests(WindowTestCase):
         self.wait_until(lambda: not self.window.isVisible())
         pending.cancel.assert_called_once()
         pending.commit.assert_not_called()
+
+    def test_cancelled_progress_stays_hidden_until_the_network_read_returns(self):
+        self.choice = QDialog.DialogCode.Accepted
+        release = Event()
+
+        def delayed(update, language, progress, cancelled):
+            progress(1, 2)
+            release.wait(5)
+            raise UpdateCancelled()
+
+        self.prepare.side_effect = delayed
+        self.button.click()
+        try:
+            self.wait_until(lambda: self.updates.downloading and self.updates.dialog.value() > 0)
+            dialog = self.updates.dialog
+            dialog.setMinimumDuration(0)
+            dialog.findChild(QPushButton).click()
+            QTest.qWait(250)
+            self.assertTrue(self.updates.cancelled.is_set())
+            self.assertFalse(dialog.isVisible())
+        finally:
+            release.set()
+            self.wait_finished()
+        self.assertTrue(self.window.isVisible())
+        self.website.assert_not_called()
